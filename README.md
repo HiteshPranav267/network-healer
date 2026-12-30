@@ -38,7 +38,8 @@ page, or run `cargo run --release -- --get-makers`, to download it once (about
 - Says what is wrong, with the numbers, the limit and how sure it is, and lists
   what it could not check.
 - On Windows, if your DNS server fails or is slow, offers to change this
-  laptop's DNS servers (Cloudflare, Quad9 or Google), and to undo it.
+  laptop's DNS servers (Cloudflare by default, or Quad9 or Google), and to undo
+  it. The offer appears only when a DNS fault is found.
 
 ![The diagnosis in the demo: a dead DNS server, and the offer to use another](docs/diagnosis.png)
 
@@ -74,7 +75,8 @@ about 100 probes a second at the most. Run it on networks that are yours.
 - **Loss** is the share of pings with no reply.
 - **Internet limits** are TRAI's benchmarks for wireline broadband (QoS
   Regulations 2024, regulation 9(1)): latency 50 ms, packet loss 1 %, jitter
-  40 ms. TRAI's latency is one way and ping is a round trip, so over 100 ms is
+  40 ms. Loss is counted over up to 600 pings (20 minutes), and below 300 a
+  result over the limit is only "low" confidence. TRAI's latency is one way and ping is a round trip, so over 100 ms is
   "slow", 50 ms or less is within, and between the two the page says it cannot
   tell. TRAI also measures over far more packets, so read this as a yardstick.
 - **Router limits** (20 ms, 5 % loss, 30 ms jitter) are my own heuristic, as
@@ -87,7 +89,7 @@ Nothing here is formally proved.
 
 | What | Windows 11 | Linux | macOS |
 |---|---|---|---|
-| Unit tests (`cargo test`, 60 on Windows, 58 elsewhere) | pass | pass (musl build, run in WSL) | not run |
+| Unit tests (`cargo test`, 63 on Windows, 61 elsewhere) | pass | pass (musl build, run in WSL) | not run |
 | DNS change, for real | never run | never run, switched off | never run, switched off |
 | Real network: discovery, health, DNS | run on a home Wi-Fi | run in WSL's virtual network only | never run |
 | Wi-Fi details | run, English Windows | parser tests only | parser tests only |

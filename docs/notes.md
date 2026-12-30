@@ -88,12 +88,12 @@ house. Each device keeps its number, and with it its direction.
 does not ping, read the clock or touch a file, so a test can hand it any house
 it likes.
 
-Say the last 60 pings to 1.1.1.1 gave: 6 lost, median 120 ms, jitter 12 ms,
-and the router is fine.
+Say the pings to 1.1.1.1 gave: 30 lost of the last 300, median 120 ms, jitter
+12 ms, and the router is fine.
 
 | check | measured | limit | goes to |
 |---|---|---|---|
-| loss | 6 of 60 = 10 % | 1 % | findings, medium confidence (4 or more lost) |
+| loss | 30 of 300 = 10 % | 1 % | findings, medium confidence |
 | delay | 120 ms round trip | over 100 ms | findings, medium |
 | jitter | 12 ms | 40 ms | "checked and within limits" |
 
@@ -143,8 +143,22 @@ One-way delay cannot be got from a round trip, but it can be bounded:
 The router limits (20 ms, 5 %, 30 ms) are my heuristic. TRAI says nothing about
 the hop inside your home, and the page says "heuristic".
 
-One weak spot: with 60 pings the smallest loss you can see is 1.7 %, already
-over 1 %. So a finding needs at least 2 lost pings (3.3 %) and is "low" until 4.
+**Loss and sample size.** In 60 pings the smallest loss you can see is 1.7 %,
+already over 1 %. So loss has its own longer count, the last 600 pings (20
+minutes), and:
+
+| pings so far | lost | verdict |
+|---|---|---|
+| 60 | 2 (3.3 %) | finding, **low**: too small a sample |
+| 299 | 4 (1.3 %) | finding, **low** |
+| 300 | 3 (1.0 %) | within the limit |
+| 300 | 4 (1.3 %) | finding, medium |
+| any | 1 | one lost ping is never a finding |
+
+A caution about 300: a link losing exactly 1 % still shows 4 or more lost in
+300 pings about 35 % of the time (Poisson with mean 3). 300 clean pings do show
+loss is under 1 % (the "rule of three"), but proving it is over needs about 7
+lost. So "medium", never "high".
 
 ### Apply, check, roll back (worked example)
 
@@ -207,6 +221,11 @@ Why this order:
   [Quad9's](https://quad9.net/service/service-addresses-and-features/).
 - [Set-DnsClientServerAddress](https://learn.microsoft.com/powershell/module/dnsclient/set-dnsclientserveraddress).
 - [RFC 3927](https://www.rfc-editor.org/rfc/rfc3927) (169.254 addresses).
+
+### Decisions (30 Dec 2026)
+- Default servers: Cloudflare, Quad9 second; Google stays listed third.
+- The DNS change is offered only when the diagnosis finds a DNS fault.
+- Loss over 1 % is "low" confidence below 300 pings.
 
 ### Check yourself
 1. A ping to the internet takes 80 ms. Why does the page say it cannot tell

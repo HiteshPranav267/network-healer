@@ -41,7 +41,9 @@ This project is not split into model/, rtl/, tb/: it has no hardware.
       Hitesh's check-question answers and go-ahead.
 - [x] Stage 2 (30 Dec 2026). Rule engine and DNS fix (Windows live, macOS and
       Linux written but switched off). NEVER run live: no prompt raised, no
-      setting changed. Waiting for Hitesh's check-question answers, the DNS
-      server choice and a supervised first run.
+      setting changed. Decided by Hitesh: Cloudflare default with Quad9 second;
+      DNS change offered only on a DNS fault; loss under 300 pings is "low"
+      confidence. Still waiting for his check-question answers and a
+      supervised first live run.
 - [ ] Stage 3
 - [ ] Stage 4
