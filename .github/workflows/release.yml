@@ -1,0 +1,37 @@
+# Release builds for the three systems. Manual only, and it publishes nothing:
+# the programs are kept as artifacts of the run.
+# Written on 30 Dec 2026 and never run, because nothing has been pushed.
+name: release builds
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      - uses: actions/upload-artifact@v4
+        with:
+          name: network-healer-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/network-healer
+            target/${{ matrix.target }}/release/network-healer.exe

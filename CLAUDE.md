@@ -45,8 +45,9 @@ This project is not split into model/, rtl/, tb/: it has no hardware.
       DNS change offered only on a DNS fault; loss under 300 pings is "low"
       confidence. Still waiting for his check-question answers and a
       supervised first live run.
-- [ ] Stage 3. Part 1 done (30 Dec 2026): the privacy and exposure view (read
-      only, run on Windows 11; macOS and Linux readers untested), and "not sure
-      yet" for loss on under 300 pings. History, channel view and release
-      builds wait for Hitesh's go-ahead.
+- [x] Stage 3 (30 Dec 2026). Privacy and exposure view, on-demand ping, local
+      history (7 days, `history.jsonl`), Wi-Fi channel view, release builds for
+      Windows and Linux musl. macOS not built (no linker here); the workflow in
+      `.github/workflows/release.yml` has never run. Waiting for Hitesh's
+      check-question answers.
 - [ ] Stage 4

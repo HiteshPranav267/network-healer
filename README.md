@@ -76,6 +76,39 @@ The check runs only when you press the button, and sends:
 The result lists your programs, so it is only given to a page opened with the
 key, and it is never saved.
 
+## History
+
+The program writes one line a minute to `history.jsonl` in its data folder
+(`%LOCALAPPDATA%\network-healer` on Windows,
+`~/.local/state/network-healer` on Linux,
+`~/Library/Application Support/network-healer` on macOS): pings sent and lost,
+delay and jitter for the router and the internet, how many devices were there,
+and which came or went, with their names and addresses. It is kept for 7 days
+and never sent anywhere. The page draws the last hour, day or week; time when
+nothing was measured is left as a break in the line. **Delete history** removes
+the file. `--no-history` records nothing.
+
+## Wi-Fi channels
+
+The networks this laptop can hear, by band and channel, and whether another
+channel would be clearly quieter. The program cannot change your router; you do
+that in the router's settings. The list is what your system heard at its last
+scan, so it can be short. Channel width is shown only where the system reports
+it (macOS), so in 5 GHz a whole 80 MHz block is counted as shared.
+
+## Building for release
+
+`cargo build --release`. On 30 Dec 2026, with Rust 1.98.1 on Windows 11:
+
+| System | Command | Size |
+| --- | --- | --- |
+| Windows x86-64 | `cargo build --release` | 1,318,912 bytes |
+| Linux x86-64, static | `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --release --target x86_64-unknown-linux-musl` | 1,443,248 bytes |
+| macOS | not built: needs Apple's linker. The code passes `cargo check` | none |
+
+`.github/workflows/release.yml` would build all three on GitHub's machines. It
+has never been run.
+
 ## Changing DNS
 
 Nothing is changed unless you choose servers, read what will change, press the
@@ -123,7 +156,7 @@ Nothing here is formally proved.
 
 | What | Windows 11 | Linux | macOS |
 |---|---|---|---|
-| Unit tests (`cargo test`, 78 on Windows, 76 elsewhere) | pass | pass (musl build, run in WSL) | not run |
+| Unit tests (`cargo test`, 88 on Windows, 86 on Linux) | pass | pass (musl build, run in WSL) | not run |
 | DNS change, for real | never run | never run, switched off | never run, switched off |
 | Real network: discovery, health, DNS | run on a home Wi-Fi | run in WSL's virtual network only | never run |
 | Wi-Fi details | run, English Windows | parser tests only | parser tests only |
@@ -136,6 +169,7 @@ every version of every system prints it that way.
 
 ## Known limits
 
+- Two copies running at once share the history file and may lose lines.
 - IPv4 only. IPv6 DNS servers handed out by a network are left alone, and
   Windows may keep using them after a change.
 - IP address conflicts are not detected.
