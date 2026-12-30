@@ -1,0 +1,176 @@
+//! Delay, loss and jitter over a window of recent pings, and what they mean.
+
+use serde::Serialize;
+use std::collections::VecDeque;
+
+pub const WINDOW: usize = 60;
+
+/// Each sample is a round trip in ms, or None for a ping with no reply.
+#[derive(Default, Clone)]
+pub struct Window(VecDeque<(u64, Option<f64>)>);
+
+pub fn median(mut v: Vec<f64>) -> Option<f64> {
+    v.sort_by(f64::total_cmp);
+    let n = v.len();
+    match n {
+        0 => None,
+        _ if n % 2 == 1 => Some(v[n / 2]),
+        _ => Some((v[n / 2 - 1] + v[n / 2]) / 2.0),
+    }
+}
+
+/// RFC 4689 3.2.5: |D(i) - D(i-1)| for consecutive received packets, here
+/// averaged, with D the round trip. None with fewer than two replies.
+pub fn jitter(replies: &[f64]) -> Option<f64> {
+    let steps = replies.len().checked_sub(1).filter(|&n| n > 0)?;
+    Some(replies.windows(2).map(|p| (p[1] - p[0]).abs()).sum::<f64>() / steps as f64)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    #[default]
+    Unknown,
+    Good,
+    Slow,
+    Down,
+    /// Does not answer ping, but works by other evidence.
+    Silent,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Health {
+    pub state: State,
+    pub words: String,
+    pub median_ms: Option<f64>,
+    pub loss_pct: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub sent: usize,
+    /// (unix ms, round trip or null), oldest first.
+    pub samples: Vec<(u64, Option<f64>)>,
+}
+
+/// Our own thresholds, stated in the README.
+pub struct Limits {
+    pub slow_ms: f64,
+    pub loss_pct: f64,
+    pub jitter_ms: f64,
+}
+
+pub const ROUTER: Limits = Limits { slow_ms: 20.0, loss_pct: 5.0, jitter_ms: 30.0 };
+pub const INTERNET: Limits = Limits { slow_ms: 150.0, loss_pct: 5.0, jitter_ms: 30.0 };
+
+impl Window {
+    pub fn push(&mut self, at: u64, ms: Option<f64>) {
+        if self.0.len() == WINDOW {
+            self.0.pop_front();
+        }
+        self.0.push_back((at, ms));
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// The last few pings all went unanswered.
+    pub fn silent_lately(&self) -> bool {
+        self.0.len() >= 3 && self.0.iter().rev().take(5).all(|s| s.1.is_none())
+    }
+
+    /// `works` is other evidence that the far end is fine although it does not
+    /// answer ping.
+    pub fn health(&self, what: &str, limits: &Limits, works: bool) -> Health {
+        let replies: Vec<f64> = self.0.iter().filter_map(|s| s.1).collect();
+        let sent = self.0.len();
+        let median_ms = median(replies.clone());
+        let jitter_ms = jitter(&replies);
+        let loss_pct = (sent > 0).then(|| (sent - replies.len()) as f64 * 100.0 / sent as f64);
+
+        let (state, words) = if sent < 3 {
+            (State::Unknown, format!("Still measuring {what}."))
+        } else if self.silent_lately() {
+            if works {
+                (State::Silent, format!("{what} does not answer pings, but other traffic gets through. Its delay is not measured."))
+            } else {
+                (State::Down, format!("No answer from {what} to the last pings."))
+            }
+        } else if let (Some(loss), Some(mid)) = (loss_pct, median_ms) {
+            // One lost ping among very few is not yet a pattern.
+            let lossy = loss >= limits.loss_pct && sent - replies.len() >= 2;
+            if lossy {
+                (State::Slow, format!("{what} answers, but {loss:.0}% of pings get no reply. Calls and games will stutter."))
+            } else if mid > limits.slow_ms {
+                (State::Slow, format!("{what} answers slowly: {mid:.0} ms is above the usual {:.0} ms.", limits.slow_ms))
+            } else if jitter_ms.is_some_and(|j| j > limits.jitter_ms) {
+                (State::Slow, format!("{what} answers unevenly: the delay keeps jumping, which hurts calls."))
+            } else {
+                (State::Good, format!("{what} answers quickly and steadily."))
+            }
+        } else {
+            (State::Unknown, format!("Still measuring {what}."))
+        };
+        Health {
+            state,
+            words,
+            median_ms,
+            loss_pct,
+            jitter_ms,
+            sent,
+            samples: self.0.iter().copied().collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(v: &[Option<f64>]) -> Window {
+        let mut w = Window::default();
+        v.iter().enumerate().for_each(|(i, &s)| w.push(i as u64, s));
+        w
+    }
+
+    /// Worked by hand in docs/notes.md: steps 2, 1, 7, 8 give 18 / 4 = 4.5.
+    #[test]
+    fn hand_worked_example() {
+        let w = window(&[Some(4.0), Some(6.0), Some(5.0), Some(12.0), None, Some(4.0)]);
+        let h = w.health("The router", &ROUTER, false);
+        assert_eq!(h.jitter_ms, Some(4.5));
+        assert!((h.loss_pct.unwrap() - 100.0 / 6.0).abs() < 1e-9);
+        assert_eq!(h.median_ms, Some(5.0));
+    }
+
+    #[test]
+    fn not_measured_is_not_zero() {
+        let none = Window::default().health("x", &ROUTER, false);
+        assert_eq!((none.state, none.median_ms, none.loss_pct, none.jitter_ms), (State::Unknown, None, None, None));
+        let lost = window(&[None, None, None]).health("x", &ROUTER, false);
+        assert_eq!((lost.state, lost.median_ms, lost.loss_pct), (State::Down, None, Some(100.0)));
+        assert_eq!(jitter(&[3.0]), None);
+        assert!(serde_json::to_string(&lost).unwrap().contains("\"median_ms\":null"));
+    }
+
+    /// The old dashboard said all was well while everything failed.
+    #[test]
+    fn failure_never_reads_as_good() {
+        let mut v = vec![Some(2.0); 30];
+        v.extend([None; 5]);
+        assert_eq!(window(&v).health("x", &ROUTER, false).state, State::Down);
+        assert_eq!(window(&v).health("x", &ROUTER, true).state, State::Silent);
+        assert_eq!(window(&[None; 2]).health("x", &ROUTER, false).state, State::Unknown);
+    }
+
+    #[test]
+    fn verdicts() {
+        let state = |v: &[Option<f64>]| window(v).health("x", &ROUTER, false).state;
+        assert_eq!(state(&[Some(2.0); 10]), State::Good);
+        assert_eq!(state(&[Some(80.0); 10]), State::Slow);
+        let mut v = vec![Some(2.0); 18];
+        v.extend([None, Some(2.0), None, Some(2.0)]);
+        assert_eq!(state(&v), State::Slow);
+        let mut w = window(&[Some(1.0); WINDOW + 10]);
+        w.push(999, Some(1.0));
+        assert_eq!(w.health("x", &ROUTER, false).sent, WINDOW);
+    }
+}
