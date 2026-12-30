@@ -115,7 +115,7 @@ Nothing here is formally proved.
 
 | What | Windows 11 | Linux | macOS |
 |---|---|---|---|
-| Unit tests (`cargo test`, 73 on Windows, 71 elsewhere) | pass | pass (musl build, run in WSL) | not run |
+| Unit tests (`cargo test`, 74 on Windows, 72 elsewhere) | pass | pass (musl build, run in WSL) | not run |
 | DNS change, for real | never run | never run, switched off | never run, switched off |
 | Real network: discovery, health, DNS | run on a home Wi-Fi | run in WSL's virtual network only | never run |
 | Wi-Fi details | run, English Windows | parser tests only | parser tests only |
