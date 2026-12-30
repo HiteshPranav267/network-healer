@@ -1,4 +1,5 @@
 mod demo;
+mod diagnose;
 mod dns;
 mod health;
 mod monitor;

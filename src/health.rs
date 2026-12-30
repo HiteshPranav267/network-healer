@@ -54,15 +54,22 @@ pub struct Health {
     pub samples: Vec<(u64, Option<f64>)>,
 }
 
-/// Our own thresholds, stated in the README.
+/// Above these a link is called slow.
 pub struct Limits {
     pub slow_ms: f64,
     pub loss_pct: f64,
     pub jitter_ms: f64,
 }
 
+/// A heuristic of our own: no standard sets a limit for a home Wi-Fi hop.
 pub const ROUTER: Limits = Limits { slow_ms: 20.0, loss_pct: 5.0, jitter_ms: 30.0 };
-pub const INTERNET: Limits = Limits { slow_ms: 150.0, loss_pct: 5.0, jitter_ms: 30.0 };
+/// TRAI's wireline broadband benchmarks (see `diagnose.rs` for the citation).
+/// Its latency is one way, so the round-trip limit is twice that.
+pub const INTERNET: Limits = Limits {
+    slow_ms: 2.0 * crate::diagnose::TRAI_LATENCY_ONE_WAY_MS,
+    loss_pct: crate::diagnose::TRAI_LOSS_PCT,
+    jitter_ms: crate::diagnose::TRAI_JITTER_MS,
+};
 
 impl Window {
     pub fn push(&mut self, at: u64, ms: Option<f64>) {
@@ -104,7 +111,7 @@ impl Window {
             }
         } else if let (Some(loss), Some(mid)) = (loss_pct, median_ms) {
             // One lost ping among very few is not yet a pattern.
-            let lossy = loss >= limits.loss_pct && sent - replies.len() >= 2;
+            let lossy = loss > limits.loss_pct && sent - replies.len() >= 2;
             if lossy {
                 (
                     State::Slow,
@@ -113,7 +120,10 @@ impl Window {
             } else if mid > limits.slow_ms {
                 (
                     State::Slow,
-                    format!("{what} answers slowly: {mid:.0} ms is above the usual {:.0} ms.", limits.slow_ms),
+                    format!(
+                        "{what} answers slowly: {mid:.0} ms there and back is above the limit of {:.0} ms.",
+                        limits.slow_ms
+                    ),
                 )
             } else if jitter_ms.is_some_and(|j| j > limits.jitter_ms) {
                 (State::Slow, format!("{what} answers unevenly: the delay keeps jumping, which hurts calls."))
