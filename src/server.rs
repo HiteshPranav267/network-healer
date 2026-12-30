@@ -1,6 +1,7 @@
 //! A very small HTTP server for one person on one machine: the page, and a
 //! stream of snapshots (server-sent events).
 
+use crate::fixer::Fixer;
 use crate::oui;
 use crate::state::{Shared, lock};
 use std::io::{Read, Write};
@@ -22,6 +23,7 @@ struct Request {
     host: String,
     origin: Option<String>,
     healer: bool,
+    key: String,
 }
 
 fn parse(head: &str) -> Option<Request> {
@@ -33,6 +35,7 @@ fn parse(head: &str) -> Option<Request> {
         host: String::new(),
         origin: None,
         healer: false,
+        key: String::new(),
     };
     for line in lines {
         let Some((key, value)) = line.split_once(':') else { continue };
@@ -41,6 +44,7 @@ fn parse(head: &str) -> Option<Request> {
             "host" => r.host = value,
             "origin" => r.origin = Some(value),
             "x-healer" => r.healer = true,
+            "x-healer-key" => r.key = value,
             _ => {}
         }
     }
@@ -111,12 +115,47 @@ fn fetch_makers(app: Shared, busy: Arc<AtomicBool>) {
     });
 }
 
-fn handle(mut stream: TcpStream, app: Shared, port: u16, busy: Arc<AtomicBool>) -> Option<()> {
+/// The buttons that reach system settings. `/fix/plan/x` only reads.
+fn fix(stream: &mut TcpStream, app: &Shared, fixer: &Arc<Fixer>, what: &str) -> std::io::Result<()> {
+    let outcome = if let Some(id) = what.strip_prefix("plan/") {
+        match fixer.plan(id) {
+            Ok(plan) => {
+                let body = serde_json::to_string(&plan).unwrap_or_default();
+                return respond(stream, "200 OK", "application/json", &body);
+            }
+            Err(why) => Err(why),
+        }
+    } else if let Some(id) = what.strip_prefix("apply/") {
+        fixer.apply(app, id)
+    } else if what == "undo" {
+        fixer.undo(app)
+    } else {
+        return respond(stream, "404 Not Found", "text/plain", "Not here.");
+    };
+    match outcome {
+        Ok(()) => respond(stream, "202 Accepted", "text/plain", "started"),
+        Err(why) => respond(stream, "409 Conflict", "text/plain", &why),
+    }
+}
+
+fn handle(mut stream: TcpStream, app: Shared, port: u16, busy: Arc<AtomicBool>, fixer: Arc<Fixer>) -> Option<()> {
     let request = parse(&read_head(&mut stream)?)?;
     stream.set_write_timeout(Some(Duration::from_secs(10))).ok()?;
     let s = &mut stream;
     if !host_is_ours(&request.host, port) {
         return respond(s, "403 Forbidden", "text/plain", "This page is only for this computer.").ok();
+    }
+    // Only our own page may ask for anything: a form elsewhere cannot set the
+    // header, and its origin is not ours.
+    let ours = request.healer && request.origin == Some(format!("http://{}", request.host));
+    if request.method == "POST"
+        && let Some(what) = request.path.strip_prefix("/fix/")
+    {
+        // Changing settings also needs the key from the address we opened.
+        if !ours || fixer.key.is_empty() || request.key != fixer.key {
+            return respond(s, "403 Forbidden", "text/plain", "Open the address printed in the terminal.").ok();
+        }
+        return fix(s, &app, &fixer, what).ok();
     }
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => respond(s, "200 OK", "text/html", PAGE),
@@ -127,10 +166,7 @@ fn handle(mut stream: TcpStream, app: Shared, port: u16, busy: Arc<AtomicBool>) 
             let body = lock(&app).snapshot();
             respond(s, "200 OK", "application/json", &body)
         }
-        // Only our own page may ask: a form elsewhere cannot set the header.
-        ("POST", "/makers")
-            if request.healer && request.origin == Some(format!("http://{}", request.host)) && !lock(&app).demo =>
-        {
+        ("POST", "/makers") if ours && !lock(&app).demo => {
             fetch_makers(app, busy);
             respond(s, "202 Accepted", "text/plain", "started")
         }
@@ -143,7 +179,7 @@ pub fn bind(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(("127.0.0.1", port))
 }
 
-pub fn serve(listener: TcpListener, app: Shared) {
+pub fn serve(listener: TcpListener, app: Shared, fixer: Arc<Fixer>) {
     let port = listener.local_addr().map_or(0, |a| a.port());
     let open = Arc::new(AtomicUsize::new(0));
     let busy = Arc::new(AtomicBool::new(false));
@@ -152,9 +188,9 @@ pub fn serve(listener: TcpListener, app: Shared) {
             continue;
         }
         open.fetch_add(1, Ordering::SeqCst);
-        let (app, open, busy) = (app.clone(), open.clone(), busy.clone());
+        let (app, open, busy, fixer) = (app.clone(), open.clone(), busy.clone(), fixer.clone());
         thread::spawn(move || {
-            handle(stream, app, port, busy);
+            handle(stream, app, port, busy, fixer);
             open.fetch_sub(1, Ordering::SeqCst);
         });
     }
@@ -179,7 +215,8 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let app = Shared::default();
         lock(&app).demo = true;
-        thread::spawn(move || serve(listener, app));
+        let fixer = Arc::new(crate::demo::fixer(Arc::default(), "k".into()));
+        thread::spawn(move || serve(listener, app, fixer));
         assert!(get(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n").starts_with("HTTP/1.1 200"));
         assert!(get(port, "GET /snapshot HTTP/1.1\r\nHost: localhost:PORT\r\n\r\n").contains("\"seq\":"));
         assert!(get(port, "GET /snapshot HTTP/1.1\r\nHost: evil.example:PORT\r\n\r\n").starts_with("HTTP/1.1 403"));
@@ -188,5 +225,33 @@ mod tests {
         let post =
             "POST /makers HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\nOrigin: http://evil.example\r\nX-Healer: 1\r\n\r\n";
         assert!(get(port, post).starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn changes_need_our_origin_and_the_key() {
+        let listener = bind(0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = Shared::default();
+        let fixer = Arc::new(crate::demo::fixer(Arc::default(), "s3cret".into()));
+        thread::spawn({
+            let app = app.clone();
+            move || serve(listener, app, fixer)
+        });
+        let send = |method: &str, path: &str, origin: &str, key: &str| {
+            let request = format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\nOrigin: {origin}\r\nX-Healer: 1\r\nX-Healer-Key: {key}\r\n\r\n"
+            );
+            get(port, &request)
+        };
+        let ours = "http://127.0.0.1:PORT";
+        for path in ["/fix/plan/quad9", "/fix/apply/quad9", "/fix/undo"] {
+            assert!(send("POST", path, ours, "wrong").starts_with("HTTP/1.1 403"));
+            assert!(send("POST", path, ours, "").starts_with("HTTP/1.1 403"));
+            assert!(send("POST", path, "http://evil.example", "s3cret").starts_with("HTTP/1.1 403"));
+            assert!(send("GET", path, ours, "s3cret").starts_with("HTTP/1.1 404"));
+        }
+        assert!(send("POST", "/fix/apply/quad9", ours, "s3cret").starts_with("HTTP/1.1 409"), "no plan yet");
+        assert!(send("POST", "/fix/plan/quad9", ours, "s3cret").contains("9.9.9.9"));
+        assert!(send("POST", "/fix/apply/quad9", ours, "s3cret").starts_with("HTTP/1.1 202"));
     }
 }

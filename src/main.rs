@@ -2,6 +2,7 @@ mod demo;
 mod diagnose;
 mod dns;
 mod dnsfix;
+mod fixer;
 mod health;
 mod monitor;
 mod names;
@@ -25,6 +26,7 @@ Usage: network-healer [options]
 
   --demo            a made-up household; nothing is probed
   --demo-outage     the same, with the internet down
+  --demo-dns        the same, with a dead DNS server to practise the fix on
   --port N          serve on this port (default: any free one)
   --address A.B.C.D use the network this local address is on
   --no-open         do not open the browser
@@ -48,6 +50,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         match arg.as_str() {
             "--demo" => o.scene = Some(demo::Scene::Home),
             "--demo-outage" => o.scene = Some(demo::Scene::Outage),
+            "--demo-dns" => o.scene = Some(demo::Scene::DeadDns),
             "--port" => o.port = value()?.parse().map_err(|_| "--port needs a number")?,
             "--address" => o.address = Some(value()?.parse().map_err(|_| "--address needs an IPv4 address")?),
             "--no-open" => o.no_open = true,
@@ -90,19 +93,28 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let url = format!("http://{}", listener.local_addr().expect("a bound socket has an address"));
+    let key = fixer::new_key();
+    // The key rides after the "#", which a browser never sends on.
+    let url = format!("http://{}/#key={key}", listener.local_addr().expect("a bound socket has an address"));
     let app = state::Shared::default();
-    match o.scene {
-        Some(scene) => demo::start(app.clone(), scene),
+    let fixer = Arc::new(match o.scene {
+        Some(scene) => {
+            // The demo gets a made-up machine: it cannot reach a real setting.
+            let chosen = Arc::default();
+            demo::start(app.clone(), scene, Arc::clone(&chosen));
+            demo::fixer(chosen, key)
+        }
         None => {
             state::lock(&app).makers = Arc::new(oui::Makers::load());
             monitor::start(app.clone(), o.address);
+            fixer::Fixer::real(o.address, key)
         }
-    }
+    });
+    fixer.publish(&app, None);
     println!("Network Healer is at {url}\nPress Ctrl+C to stop.");
     if !o.no_open {
         platform::open_browser(&url);
     }
-    server::serve(listener, app);
+    server::serve(listener, app, fixer);
     ExitCode::SUCCESS
 }

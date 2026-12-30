@@ -294,6 +294,110 @@ function drawLog(events, devices) {
   $('log').replaceChildren(...(items.length ? items : [el('li', { textContent: 'Nothing has come or gone since you opened it.' })]));
 }
 
+// ---- diagnosis and the DNS fix ----
+
+// The key in the address the program opened. Without it, changes are refused.
+const key = new URLSearchParams(location.hash.slice(1)).get('key') || '';
+let diagnosisDrawn = '';
+let choicesDrawn = '';
+let chosen = null; // the choice the dialog is about
+let told = null; // the program's last message, so it does not wipe a newer one
+
+function post(path) {
+  return fetch(path, { method: 'POST', headers: { 'X-Healer': '1', 'X-Healer-Key': key } })
+    .then(async r => {
+      if (!r.ok) throw new Error(await r.text());
+      return r;
+    });
+}
+
+const say = text => { $('fix-message').textContent = text; };
+const fail = e => say(e instanceof TypeError ? 'The program did not answer. Is it still running?' : e.message);
+
+function finding(f) {
+  return el('li', { className: 'finding ' + f.confidence },
+    el('h3', { textContent: f.title }),
+    el('p', { textContent: f.evidence }),
+    el('p', { className: 'plain' }, el('b', { textContent: f.confidence[0].toUpperCase() + f.confidence.slice(1) + ' confidence. ' }), f.why),
+    el('p', { textContent: f.advice }),
+  );
+}
+
+function drawDiagnosis(s) {
+  const d = s.diagnosis;
+  const now = JSON.stringify(d);
+  if (now !== diagnosisDrawn) {
+    diagnosisDrawn = now;
+    const n = d.findings.length;
+    // Never "all is well": only that what was measured is within its limit.
+    $('verdict').textContent = n ? `${n} thing${n > 1 ? 's' : ''} to look at.`
+      : d.ok.length ? 'Nothing measured is over its limit. See below for what was not checked.'
+      : 'Nothing has been judged yet.';
+    $('findings').replaceChildren(...d.findings.map(finding));
+    for (const part of ['ok', 'unchecked']) {
+      $(part).replaceChildren(...d[part].map(t => el('li', { textContent: t })));
+    }
+    $('ok-title').textContent = `Checked and within limits (${d.ok.length})`;
+    $('unchecked-title').textContent = `Not checked, or cannot tell (${d.unchecked.length})`;
+  }
+  drawFix(s);
+}
+
+function drawFix(s) {
+  const fix = s.fix;
+  const wanted = s.diagnosis.findings.some(f => f.dns_fix);
+  $('fix').hidden = !wanted && !fix.record && !fix.message;
+  const blocked = fix.why_not || (key ? '' : 'To change settings from here, open the address printed in the terminal.');
+
+  $('record').hidden = !fix.record;
+  if (fix.record) {
+    const r = fix.record;
+    $('record-text').textContent = `Changed ${new Date(r.at).toLocaleString()} on ${r.adapter}: was ${r.before}, set to ${r.after}.`;
+  }
+  $('undo').disabled = fix.busy || !!blocked;
+
+  $('choose').hidden = !wanted || !!fix.record;
+  const list = JSON.stringify(fix.choices);
+  if (list !== choicesDrawn) { // once, so that a tick is not lost
+    choicesDrawn = list;
+    $('choices').replaceChildren(...fix.choices.map((c, i) => el('label', {},
+      el('input', { type: 'radio', name: 'dns', value: c.id, checked: i === 0 }),
+      el('span', {}, el('b', { textContent: c.name }), ` ${c.servers}`, el('small', { textContent: c.note })),
+    )));
+  }
+  $('plan').disabled = fix.busy || !!blocked;
+  if (blocked && wanted) say(blocked);
+  else if (fix.message && fix.message !== told) say(fix.message);
+  told = fix.message;
+}
+
+$('plan').addEventListener('click', () => {
+  chosen = document.querySelector('input[name=dns]:checked').value;
+  say('Reading the current settings...');
+  post('/fix/plan/' + chosen).then(r => r.json()).then(p => {
+    say('');
+    const facts = [['Adapter', p.adapter], ['DNS now', p.now], ['DNS after', p.new]];
+    $('c-facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
+    $('c-command').textContent = p.command;
+    $('c-undo').textContent = p.undo_command;
+    $('confirm').showModal();
+  }).catch(fail);
+});
+
+$('c-cancel').addEventListener('click', () => $('confirm').close());
+$('c-apply').addEventListener('click', () => {
+  $('confirm').close();
+  say('Asking for permission...');
+  post('/fix/apply/' + chosen).catch(fail);
+});
+$('undo').addEventListener('click', () => {
+  say('Undoing...');
+  post('/fix/undo').catch(fail);
+});
+
+// A button, not a link: a link would replace the key in the address.
+$('skip').addEventListener('click', () => $('index').focus());
+
 // ---- the list and the details ----
 
 function drawList(s) {
@@ -385,6 +489,7 @@ function draw() {
   const n = s.network;
   const here = s.devices.filter(d => d.status === 'here').length;
   $('where').textContent = !n ? '' : s.swept_at === null ? 'Looking around...' : `${here} here on ${n.address}/${n.prefix}${n.swept > n.prefix ? `, only a /${n.swept} of it searched` : ''}`;
+  drawDiagnosis(s);
   drawChart(s);
   drawGauge('router', s.router, s.now);
   drawGauge('internet', s.internet, s.now);

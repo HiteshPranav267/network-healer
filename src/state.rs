@@ -1,12 +1,19 @@
 //! Everything the page is told, in one struct. It is sent whole every time, so
 //! the page can never mix an old part with a new one.
 
+use crate::diagnose::{self, DnsFact, Facts, Report};
+use crate::fixer;
 use crate::health::{Health, State, Window};
 use crate::oui::Makers;
 use crate::track::{Device, Event, Tracker};
 use crate::wifi::Wifi;
 use serde::Serialize;
+use std::collections::{BTreeMap, VecDeque};
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard};
+
+/// How many lookups per server are remembered for the diagnosis.
+const DNS_HISTORY: usize = 10;
 
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -43,6 +50,11 @@ pub struct App {
     pub router_works: bool,
     pub internet_works: bool,
     pub dns: Vec<Lookup>,
+    /// Recent lookup times per server, oldest first; None is a failure.
+    dns_log: BTreeMap<String, VecDeque<Option<f64>>>,
+    /// A 169.254 address seen while there is no connection.
+    pub self_assigned: Option<Ipv4Addr>,
+    pub fix: fixer::View,
     pub wifi: Option<Wifi>,
     pub makers: Arc<Makers>,
     pub makers_note: Option<String>,
@@ -75,6 +87,8 @@ struct Snapshot<'a> {
     makers: usize,
     makers_note: &'a Option<String>,
     swept_at: Option<u64>,
+    diagnosis: Report,
+    fix: &'a fixer::View,
 }
 
 /// One sentence for the top of the page. "Well" needs measurements behind it.
@@ -103,6 +117,40 @@ pub fn headline(router: State, internet: State, dns: &[Lookup]) -> (String, Stat
 }
 
 impl App {
+    /// A finished round of lookups.
+    pub fn set_dns(&mut self, round: Vec<Lookup>) {
+        for l in &round {
+            let log = self.dns_log.entry(l.server.clone()).or_default();
+            if log.len() == DNS_HISTORY {
+                log.pop_front();
+            }
+            log.push_back(l.ms);
+        }
+        self.dns = round;
+    }
+
+    pub fn forget_dns(&mut self) {
+        self.dns.clear();
+        self.dns_log.clear();
+    }
+
+    fn dns_facts(&self) -> Vec<DnsFact> {
+        self.dns
+            .iter()
+            .filter_map(|l| {
+                let log = self.dns_log.get(&l.server)?;
+                Some(DnsFact {
+                    own: l.who == "your network's",
+                    server: l.server.clone(),
+                    tries: log.len(),
+                    failed: log.iter().filter(|t| t.is_none()).count(),
+                    failing_now: log.iter().rev().take_while(|t| t.is_none()).count(),
+                    median_ms: crate::health::median(log.iter().copied().flatten().collect()),
+                })
+            })
+            .collect()
+    }
+
     pub fn snapshot(&mut self) -> String {
         self.seq += 1;
         let router = self.router.health("The router", &crate::health::ROUTER, self.router_works);
@@ -113,6 +161,14 @@ impl App {
         };
         let mut devices: Vec<&Device> = self.tracker.devices.values().collect();
         devices.sort_by_key(|d| d.num);
+        let diagnosis = diagnose::diagnose(&Facts {
+            connected: self.problem.is_none(),
+            self_assigned: self.self_assigned,
+            router: &router,
+            internet: &internet,
+            dns: &self.dns_facts(),
+            wifi: self.wifi.as_ref(),
+        });
         let snapshot = Snapshot {
             seq: self.seq,
             now: now(),
@@ -130,6 +186,8 @@ impl App {
             makers: self.makers.len(),
             makers_note: &self.makers_note,
             swept_at: self.swept_at,
+            diagnosis,
+            fix: &self.fix,
         };
         serde_json::to_string(&snapshot).unwrap_or_else(|_| "{}".into())
     }
@@ -156,6 +214,20 @@ mod tests {
         let own_dead = [lookup("your network's", None), lookup("Cloudflare", Some(9.0))];
         assert!(headline(Good, Good, &own_dead).0.contains("DNS server"));
         assert_eq!(headline(Good, Good, &[lookup("your network's", None)]).1, Down);
+    }
+
+    #[test]
+    fn lookups_are_remembered_for_the_diagnosis() {
+        let mut a = App::default();
+        for ms in [Some(5.0), None, None] {
+            a.set_dns(vec![lookup("your network's", ms)]);
+        }
+        let f = &a.dns_facts()[0];
+        assert_eq!((f.own, f.tries, f.failed, f.failing_now, f.median_ms), (true, 3, 2, 2, Some(5.0)));
+        (0..20).for_each(|_| a.set_dns(vec![lookup("your network's", Some(1.0))]));
+        assert_eq!(a.dns_facts()[0].tries, DNS_HISTORY);
+        a.forget_dns();
+        assert!(a.dns_facts().is_empty());
     }
 
     #[test]

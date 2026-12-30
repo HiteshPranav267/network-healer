@@ -2,13 +2,15 @@
 //! addresses are private ones and the MACs come from the documentation block
 //! of RFC 7042, apart from the "private address" ones.
 
+use crate::dnsfix::{Cmd, Os, Runner, Store};
+use crate::fixer::Fixer;
 use crate::oui::Makers;
-use crate::parse::Reach;
+use crate::parse::{Link, Reach};
 use crate::state::{Lookup, Network, Shared, lock, now};
 use crate::track::{Seen, Source};
 use crate::wifi::{Radio, Wifi};
-use std::net::Ipv4Addr;
-use std::sync::Arc;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -17,6 +19,52 @@ pub enum Scene {
     Home,
     /// The internet is down, the house is fine.
     Outage,
+    /// The router's DNS server has stopped answering.
+    DeadDns,
+}
+
+/// The made-up machine's hand-set DNS servers. Empty: automatic.
+pub type Chosen = Arc<Mutex<Vec<IpAddr>>>;
+
+/// Answers like Windows would and changes only a list in memory.
+struct Pretend(Chosen);
+
+impl Runner for Pretend {
+    fn read(&self, _: &Cmd) -> Result<String, String> {
+        let manual: Vec<String> = self.0.lock().unwrap().iter().map(IpAddr::to_string).collect();
+        Ok(format!(
+            "id={{00000000-0000-0000-0000-000000000000}}\nlabel=Wi-Fi (made up)\nmanual4={}\n",
+            manual.join(",")
+        ))
+    }
+    fn admin(&self, cmd: &Cmd) -> Result<(), String> {
+        thread::sleep(Duration::from_millis(1500)); // the time a prompt takes
+        let script = cmd.args.last().map_or("", String::as_str);
+        let list = script.split_once("-ServerAddresses (").and_then(|(_, rest)| rest.split_once(')'));
+        *self.0.lock().unwrap() =
+            list.map_or("", |l| l.0).split(',').filter_map(|w| w.trim_matches('\'').parse().ok()).collect();
+        Ok(())
+    }
+    fn resolves(&self, _: &str) -> bool {
+        true
+    }
+    fn answers(&self, _: Ipv4Addr) -> bool {
+        true
+    }
+}
+
+pub fn fixer(chosen: Chosen, key: String) -> Fixer {
+    let link = || {
+        Some(Link {
+            iface: String::new(),
+            address: Ipv4Addr::new(192, 168, 1, 23),
+            prefix: 24,
+            gateway: Ipv4Addr::new(192, 168, 1, 1),
+            mac: None,
+            dns: vec![Ipv4Addr::new(192, 168, 1, 1)],
+        })
+    };
+    Fixer::new(Os::Windows, Box::new(Pretend(chosen)), Store::Memory(Mutex::new(None)), Box::new(link), Ok(()), key)
 }
 
 /// (last byte, mac tail or private first byte, name, source, usual delay)
@@ -59,12 +107,12 @@ fn health_tick(app: &Shared, scene: Scene, tick: u64, at: u64) {
     a.router.push(at, Some(1.8 + wobble(tick, 1) * 1.5));
     let internet = match scene {
         Scene::Outage => None,
-        Scene::Home => (tick % 47 != 13).then(|| 21.0 + wobble(tick, 2) * 9.0),
+        Scene::Home | Scene::DeadDns => (tick % 97 != 13).then(|| 21.0 + wobble(tick, 2) * 9.0),
     };
     a.internet.push(at, internet);
 }
 
-fn sweep(app: &Shared, scene: Scene, n: u64) {
+fn sweep(app: &Shared, scene: Scene, chosen: &Chosen, n: u64) {
     let seen: Vec<Seen> = HOUSE
         .iter()
         .filter(|m| at_home(m.0, n))
@@ -85,19 +133,27 @@ fn sweep(app: &Shared, scene: Scene, n: u64) {
     }
     a.swept_at = Some(now());
     let ms = |base: f64, salt| Some(base + wobble(n, salt) * 6.0);
-    let lookup = |server: &str, who: &str, ms: Option<f64>| Lookup {
-        server: server.into(),
-        who: who.into(),
-        ms: ms.filter(|_| scene == Scene::Home || who == "your network's"),
-        note: (scene == Scene::Outage && who != "your network's").then(|| "no answer within 2 s".into()),
-        at: now(),
+    // After the pretend fix, "your network's" server is the chosen one.
+    let own = chosen.lock().unwrap().first().map(IpAddr::to_string);
+    let dead = scene == Scene::DeadDns && own.is_none();
+    let lookup = |server: &str, who: &str, ms: Option<f64>| {
+        let failed = match who {
+            "your network's" => dead,
+            _ => scene == Scene::Outage,
+        };
+        Lookup {
+            server: server.into(),
+            who: who.into(),
+            ms: ms.filter(|_| !failed),
+            note: failed.then(|| "no answer within 2 s".into()),
+            at: now(),
+        }
     };
-    a.dns = vec![
-        lookup("192.168.1.1", "your network's", ms(4.0, 11)),
-        lookup("1.1.1.1", "Cloudflare", ms(22.0, 12)),
-        lookup("8.8.8.8", "Google", ms(31.0, 13)),
-        lookup("9.9.9.9", "Quad9", ms(44.0, 14)),
-    ];
+    let own = own.unwrap_or_else(|| "192.168.1.1".into());
+    let mut round = vec![lookup(&own, "your network's", ms(4.0, 11))];
+    let public = [("1.1.1.1", "Cloudflare", 22.0, 12), ("8.8.8.8", "Google", 31.0, 13), ("9.9.9.9", "Quad9", 44.0, 14)];
+    round.extend(public.into_iter().filter(|p| p.0 != own).map(|(s, who, base, salt)| lookup(s, who, ms(base, salt))));
+    a.set_dns(round);
 }
 
 fn wifi() -> Wifi {
@@ -127,7 +183,7 @@ fn wifi() -> Wifi {
     }
 }
 
-pub fn start(app: Shared, scene: Scene) {
+pub fn start(app: Shared, scene: Scene, chosen: Chosen) {
     {
         let mut a = lock(&app);
         a.demo = true;
@@ -139,7 +195,8 @@ pub fn start(app: Shared, scene: Scene) {
     // Two minutes of history, so the charts are not empty at the start.
     let start = now();
     (0..60).for_each(|i| health_tick(&app, scene, i, start - (60 - i) * 2000));
-    sweep(&app, scene, 0);
+    // Three rounds, so the diagnosis has a short history from the start.
+    (0..3).for_each(|_| sweep(&app, scene, &chosen, 0));
     thread::spawn(move || {
         let mut tick = 60;
         loop {
@@ -147,7 +204,7 @@ pub fn start(app: Shared, scene: Scene) {
             health_tick(&app, scene, tick, now());
             tick += 1;
             if tick % 3 == 0 {
-                sweep(&app, scene, (tick - 60) / 3);
+                sweep(&app, scene, &chosen, (tick - 60) / 3);
             }
         }
     });

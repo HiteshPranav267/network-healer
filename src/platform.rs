@@ -1,4 +1,5 @@
-//! Runs the OS's own tools. Everything here only reads.
+//! Runs the OS's own tools. Everything here only reads; the one place that
+//! changes a setting is `fixer::System::admin`.
 
 use crate::net;
 use crate::parse::{self, Link, Neighbour};
@@ -54,6 +55,18 @@ pub fn link(want: Option<Ipv4Addr>) -> Option<Link> {
     }
     let dns = std::fs::read_to_string("/etc/resolv.conf").map(|t| parse::resolv_conf(&t)).unwrap_or_default();
     Some(Link { iface, address, prefix, gateway, mac, dns })
+}
+
+/// A 169.254 address on any adapter, for when there is no connection.
+pub fn self_assigned() -> Option<Ipv4Addr> {
+    let text = if cfg!(windows) {
+        run("ipconfig", &[])
+    } else if cfg!(target_os = "macos") {
+        run("ifconfig", &[])
+    } else {
+        run("ip", &["-4", "addr"])
+    };
+    parse::self_assigned(&text?)
 }
 
 /// The neighbour table, limited to our subnet.

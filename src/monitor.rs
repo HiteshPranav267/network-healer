@@ -56,6 +56,8 @@ fn watch_once(app: &Shared, link: &Current, want: Option<Ipv4Addr>) {
     let had = held.is_some();
     let Some(found) = found else {
         drop(held);
+        let lone = platform::self_assigned();
+        lock(app).self_assigned = lone;
         // Keep the last chart: a dropped connection is when it is wanted.
         lock(app).problem = Some(if had {
             "This laptop has lost its connection. The chart shows what was there before.".into()
@@ -70,11 +72,12 @@ fn watch_once(app: &Shared, link: &Current, want: Option<Ipv4Addr>) {
     drop(held);
     let mut a = lock(app);
     a.problem = None;
+    a.self_assigned = None;
     if changed {
         a.tracker = Tracker::default();
         a.router.clear();
         a.internet.clear();
-        a.dns.clear();
+        a.forget_dns();
         a.swept_at = None;
         if had {
             a.tracker.note(now(), None, "The network changed, so the chart starts again.".into());
@@ -136,7 +139,7 @@ fn dns_once(app: &Shared, link: &Current) {
         }
     }
     let results: Vec<Lookup> = servers.into_iter().map(|(ip, who)| lookup(ip, who)).collect();
-    lock(app).dns = results;
+    lock(app).set_dns(results);
 }
 
 /// Ping every target from a few threads, starting one probe per `PACE`.

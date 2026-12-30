@@ -238,6 +238,16 @@ pub fn mac_ifconfig(text: &str) -> Option<(Ipv4Addr, u8, Option<String>)> {
     found.map(|(a, p)| (a, p, mac))
 }
 
+// ---- no address handed out ----
+
+/// The first address a machine gave itself (169.254/16, RFC 3927) in the
+/// output of `ipconfig`, `ifconfig` or `ip addr`.
+pub fn self_assigned(text: &str) -> Option<Ipv4Addr> {
+    text.split([' ', '\t', '\r', '\n', '/', '(', ':'])
+        .filter_map(ip)
+        .find(|a| a.is_link_local() && a.octets()[3] != 255)
+}
+
 // ---- ping ----
 
 /// The round trip from one `ping -c 1` on Linux or macOS: "time=1.23 ms".
@@ -370,6 +380,14 @@ Interface: 192.168.1.23 --- 0x7
         assert_eq!(n.len(), 2);
         assert_eq!(n[1].reach, Reach::Remembered);
         assert_eq!(resolv_conf("# x\nnameserver 192.168.1.1\nnameserver ::1\nsearch lan\n"), [a("192.168.1.1")]);
+    }
+
+    #[test]
+    fn a_self_given_address() {
+        let windows = "   Autoconfiguration IPv4 Address. . : 169.254.7.9(Preferred)\r\n";
+        assert_eq!(self_assigned(windows), Some(a("169.254.7.9")));
+        assert_eq!(self_assigned("inet 169.254.3.4/16 brd 169.254.255.255"), Some(a("169.254.3.4")));
+        assert_eq!(self_assigned("brd 169.254.255.255 inet 192.168.1.23/24"), None);
     }
 
     #[test]

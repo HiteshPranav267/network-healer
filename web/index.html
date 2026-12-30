@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<a class="skip" href="#index">Skip to the list of devices</a>
+<button type="button" class="skip" id="skip">Skip to the list of devices</button>
 <header>
   <p class="title">Network Healer <span>chart of this network</span></p>
   <h1 id="headline" aria-live="polite">Waiting for the first reading.</h1>
@@ -28,6 +28,34 @@
       <span><i class="key left"></i>gone</span>
       <span>Rings show how long a device takes to answer this laptop, not where it is in your home.</span>
     </p>
+  </section>
+
+  <section class="diagnosis" aria-labelledby="h-diagnosis">
+    <h2 id="h-diagnosis">What is wrong</h2>
+    <p id="verdict">Waiting for the first reading.</p>
+    <ul id="findings"></ul>
+
+    <div id="fix" hidden>
+      <div id="record" hidden>
+        <p id="record-text"></p>
+        <button type="button" id="undo">Undo this change</button>
+      </div>
+      <fieldset id="choose" hidden>
+        <legend>Use other DNS servers on this laptop</legend>
+        <div id="choices"></div>
+        <button type="button" id="plan">Show what would change</button>
+      </fieldset>
+      <p id="fix-message" role="status"></p>
+    </div>
+
+    <details>
+      <summary id="ok-title">Checked and within limits</summary>
+      <ul id="ok" class="plain"></ul>
+    </details>
+    <details>
+      <summary id="unchecked-title">Not checked, or cannot tell</summary>
+      <ul id="unchecked" class="plain"></ul>
+    </details>
   </section>
 
   <div class="notes">
@@ -68,6 +96,25 @@
   <h2 id="d-name"></h2>
   <dl id="d-facts"></dl>
   <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<dialog id="confirm" aria-labelledby="c-title">
+  <h2 id="c-title">Change the DNS servers?</h2>
+  <dl id="c-facts" class="facts"></dl>
+  <p>The system then asks for administrator permission; saying no changes nothing. Afterwards a few names are looked up. If that fails, the old settings are put back, and the system asks you a second time.</p>
+  <p>To undo later, press <b>Undo this change</b> on this page, even after restarting the program.</p>
+  <p class="plain">On a company or college network, its own internal names may stop working. Servers your network hands out over IPv6 are not changed.</p>
+  <details>
+    <summary>The exact commands</summary>
+    <p>Change:</p>
+    <pre id="c-command"></pre>
+    <p>Undo:</p>
+    <pre id="c-undo"></pre>
+  </details>
+  <div class="actions">
+    <button type="button" id="c-cancel" autofocus>Cancel</button>
+    <button type="button" id="c-apply">Change it and ask for permission</button>
+  </div>
 </dialog>
 
 <script src="app.js"></script>
