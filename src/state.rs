@@ -108,6 +108,8 @@ pub fn headline(router: State, internet: State, dns: &[Lookup]) -> (String, Stat
         (Slow, _) => ("The link to your router is struggling.", Slow),
         (_, Slow) => ("The internet connection is slow or unsteady.", Slow),
         (Unknown, _) | (_, Unknown) => ("Still measuring.", Unknown),
+        (_, Unsure) => ("Not sure yet: some pings to the internet are being lost, too few to judge.", Unsure),
+        (Unsure, _) => ("Not sure yet: some pings to the router are being lost, too few to judge.", Unsure),
         (Silent, _) | (_, Silent) => ("Traffic gets through, though part of it cannot be measured.", Silent),
         (Down, _) => ("Your router is not answering, yet the internet does.", Slow),
         (Good, Good) if dns.is_empty() => ("Router and internet answer well. DNS not yet measured.", Unknown),
@@ -211,6 +213,8 @@ mod tests {
         assert_eq!(headline(Good, Good, &[]).1, Unknown);
         assert_eq!(headline(Good, Down, &ok).1, Down);
         assert_eq!(headline(Down, Unknown, &[]).1, Down);
+        let (words, mood) = headline(Good, Unsure, &ok);
+        assert!(mood == Unsure && words.starts_with("Not sure yet") && !words.contains("slow"));
         let own_dead = [lookup("your network's", None), lookup("Cloudflare", Some(9.0))];
         assert!(headline(Good, Good, &own_dead).0.contains("DNS server"));
         assert_eq!(headline(Good, Good, &[lookup("your network's", None)]).1, Down);

@@ -51,6 +51,7 @@ section { min-width: 0; }
 .ringname { font: italic 12px var(--serif); fill: var(--faint); paint-order: stroke; stroke: var(--water); stroke-width: 4px; }
 .route { stroke: var(--ink); stroke-width: 2; fill: none; }
 .route.unknown { stroke-dasharray: 3 6; }
+.route.unsure { stroke-dasharray: 14 4; }
 .route.silent { stroke-dasharray: 9 5; }
 .route.slow { stroke: var(--warn); stroke-dasharray: 9 4; }
 .route.down { stroke: var(--warn); stroke-width: 3; stroke-dasharray: 2 7; }

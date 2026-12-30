@@ -43,6 +43,8 @@ pub enum State {
     Good,
     Slow,
     Down,
+    /// Over the loss limit, on too few pings to call it.
+    Unsure,
     /// Does not answer ping, but works by other evidence.
     Silent,
 }
@@ -67,16 +69,20 @@ pub struct Limits {
     pub slow_ms: f64,
     pub loss_pct: f64,
     pub jitter_ms: f64,
+    /// Zero: loss is judged on the chart's window. Otherwise it is judged on
+    /// the longer count, and only "slow" once that holds this many pings.
+    pub loss_sample: usize,
 }
 
 /// A heuristic of our own: no standard sets a limit for a home Wi-Fi hop.
-pub const ROUTER: Limits = Limits { slow_ms: 20.0, loss_pct: 5.0, jitter_ms: 30.0 };
+pub const ROUTER: Limits = Limits { slow_ms: 20.0, loss_pct: 5.0, jitter_ms: 30.0, loss_sample: 0 };
 /// TRAI's wireline broadband benchmarks (see `diagnose.rs` for the citation).
 /// Its latency is one way, so the round-trip limit is twice that.
 pub const INTERNET: Limits = Limits {
     slow_ms: 2.0 * crate::diagnose::TRAI_LATENCY_ONE_WAY_MS,
     loss_pct: crate::diagnose::TRAI_LOSS_PCT,
     jitter_ms: crate::diagnose::TRAI_JITTER_MS,
+    loss_sample: crate::diagnose::LOSS_SAMPLE,
 };
 
 impl Window {
@@ -109,6 +115,8 @@ impl Window {
         let median_ms = median(replies.clone());
         let jitter_ms = jitter(&replies);
         let loss_pct = (sent > 0).then(|| (sent - replies.len()) as f64 * 100.0 / sent as f64);
+        let tally_sent = self.tally.len();
+        let tally_lost = self.tally.iter().filter(|&&lost| lost).count();
 
         let (state, words) = if sent < 3 {
             (State::Unknown, format!("Still measuring {what}."))
@@ -123,8 +131,13 @@ impl Window {
             }
         } else if let (Some(loss), Some(mid)) = (loss_pct, median_ms) {
             // One lost ping among very few is not yet a pattern.
-            let lossy = loss > limits.loss_pct && sent - replies.len() >= 2;
-            if lossy {
+            // Which count the limit is applied to.
+            let (gone, of) =
+                if limits.loss_sample == 0 { (sent - replies.len(), sent) } else { (tally_lost, tally_sent) };
+            // One lost ping among very few is not yet a pattern.
+            let over = gone >= 2 && gone as f64 * 100.0 / of as f64 > limits.loss_pct;
+            let loss = if limits.loss_sample == 0 { loss } else { gone as f64 * 100.0 / of as f64 };
+            if over && of >= limits.loss_sample {
                 (
                     State::Slow,
                     format!("{what} answers, but {loss:.0}% of pings get no reply. Calls and games will stutter."),
@@ -139,6 +152,14 @@ impl Window {
                 )
             } else if jitter_ms.is_some_and(|j| j > limits.jitter_ms) {
                 (State::Slow, format!("{what} answers unevenly: the delay keeps jumping, which hurts calls."))
+            } else if over {
+                (
+                    State::Unsure,
+                    format!(
+                        "Not sure yet: {what} lost {gone} of {of} pings, too few to judge (needs {}).",
+                        limits.loss_sample
+                    ),
+                )
             } else {
                 (State::Good, format!("{what} answers quickly and steadily."))
             }
@@ -152,8 +173,8 @@ impl Window {
             loss_pct,
             jitter_ms,
             sent,
-            tally_sent: self.tally.len(),
-            tally_lost: self.tally.iter().filter(|&&lost| lost).count(),
+            tally_sent,
+            tally_lost,
             samples: self.samples.iter().copied().collect(),
         }
     }
@@ -210,6 +231,35 @@ mod tests {
         assert_eq!((h.tally_sent, h.tally_lost), (LOSS_WINDOW, 0));
         w.clear();
         assert_eq!(w.health("x", &ROUTER, false).tally_sent, 0);
+    }
+
+    #[test]
+    fn internet_loss_is_not_called_slow_on_a_small_sample() {
+        // `lost` of `sent`, spread out so that nothing looks like an outage.
+        let of = |sent: usize, lost: usize, ms: f64| {
+            let gap = sent / lost.max(1);
+            let mut left = lost;
+            let v: Vec<Option<f64>> = (0..sent)
+                .map(|i| {
+                    let drop = left > 0 && i % gap == gap - 1;
+                    left -= usize::from(drop);
+                    (!drop).then_some(ms)
+                })
+                .collect();
+            let h = window(&v).health("x", &INTERNET, false);
+            assert_eq!((h.tally_sent, h.tally_lost), (sent, lost));
+            h
+        };
+        assert_eq!(of(60, 1, 20.0).state, State::Good);
+        for (sent, lost) in [(60, 2), (60, 6), (299, 4)] {
+            let h = of(sent, lost, 20.0);
+            assert_eq!(h.state, State::Unsure, "{lost} of {sent}");
+            assert!(h.words.starts_with("Not sure yet"));
+        }
+        assert_eq!(of(300, 3, 20.0).state, State::Good);
+        assert_eq!(of(300, 4, 20.0).state, State::Slow);
+        // A slow link is still slow, whatever the loss count says.
+        assert_eq!(of(60, 2, 300.0).state, State::Slow);
     }
 
     #[test]

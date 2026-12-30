@@ -180,7 +180,7 @@ fn router(f: &Facts, b: &mut Builder) {
             return b.unchecked("Link to the router: it does not answer ping, so delay and loss are not measured.");
         }
         State::Down => {
-            let gets_out = matches!(f.internet.state, State::Good | State::Slow);
+            let gets_out = matches!(f.internet.state, State::Good | State::Slow | State::Unsure);
             return b.find(
                 "router-down",
                 if gets_out { Confidence::Low } else { Confidence::High },
@@ -194,7 +194,7 @@ fn router(f: &Facts, b: &mut Builder) {
                 "Check that the router has power and that you are on its network, then restart it.",
             );
         }
-        State::Good | State::Slow => {}
+        State::Good | State::Slow | State::Unsure => {}
     }
     let sure = if h.sent >= 30 { Confidence::Medium } else { Confidence::Low };
     let why = format!("{} pings. The limit is our own heuristic, not a standard.", h.sent);
@@ -265,7 +265,7 @@ fn internet(f: &Facts, b: &mut Builder) {
                 "Restart the router or modem. If it stays down, call your provider.",
             );
         }
-        State::Good | State::Slow => {}
+        State::Good | State::Slow | State::Unsure => {}
     }
     let home = router_bad(f.router);
     let judged = |best: Confidence| if home || h.sent < 30 { Confidence::Low } else { best };
