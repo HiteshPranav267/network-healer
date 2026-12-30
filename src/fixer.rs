@@ -3,8 +3,9 @@
 
 use crate::dnsfix::{self, Adapter, CHOICES, Cmd, Os, Outcome, Plan, Runner, Store};
 use crate::parse::Link;
+use crate::privacy::{self, Gathered};
 use crate::state::{Shared, lock, now};
-use crate::{dns, platform};
+use crate::{audit, dns, platform};
 use serde::Serialize;
 use std::net::{Ipv4Addr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,6 +74,8 @@ pub struct RecordView {
 }
 
 type CurrentLink = Box<dyn Fn() -> Option<Link> + Send + Sync>;
+/// Reads this computer for the privacy view, reporting its progress.
+pub type Audit = Box<dyn Fn(&dyn Fn(&str)) -> Gathered + Send + Sync>;
 
 pub struct Fixer {
     os: Os,
@@ -85,6 +88,8 @@ pub struct Fixer {
     busy: AtomicBool,
     /// The last plan shown: the choice and the adapter as it then was.
     planned: Mutex<Option<(String, Adapter)>>,
+    audit: Audit,
+    auditing: AtomicBool,
 }
 
 /// 128 bits from the standard library's randomly keyed hasher, which the OS
@@ -104,7 +109,42 @@ impl Fixer {
         supported: Result<(), &'static str>,
         key: String,
     ) -> Fixer {
-        Fixer { os, run, store, link, supported, key, busy: AtomicBool::new(false), planned: Mutex::new(None) }
+        Fixer {
+            os,
+            run,
+            store,
+            link,
+            supported,
+            key,
+            busy: AtomicBool::new(false),
+            planned: Mutex::new(None),
+            audit: Box::new(|_| Gathered::default()),
+            auditing: AtomicBool::new(false),
+        }
+    }
+
+    pub fn with_audit(mut self, audit: Audit) -> Fixer {
+        self.audit = audit;
+        self
+    }
+
+    /// Run the privacy check once, in the background. It changes nothing.
+    pub fn check_privacy(self: &Arc<Self>, app: &Shared) -> Result<(), String> {
+        if self.auditing.swap(true, Ordering::SeqCst) {
+            return Err("The check is already running.".into());
+        }
+        lock(app).privacy.progress = Some("Starting...".into());
+        let (fixer, app) = (self.clone(), app.clone());
+        thread::spawn(move || {
+            let gathered = (fixer.audit)(&|m| lock(&app).privacy.progress = Some(m.into()));
+            let report = privacy::assess(&gathered);
+            let mut a = lock(&app);
+            a.privacy.at = Some(now());
+            a.privacy.report = Some(report);
+            a.privacy.progress = None;
+            fixer.auditing.store(false, Ordering::SeqCst);
+        });
+        Ok(())
     }
 
     pub fn real(want: Option<Ipv4Addr>, key: String) -> Fixer {
@@ -115,6 +155,7 @@ impl Fixer {
             Store::Memory(Mutex::new(None))
         });
         Fixer::new(os, Box::new(System(os)), store, Box::new(move || platform::link(want)), supported, key)
+            .with_audit(Box::new(move |progress| audit::gather(platform::link(want), progress)))
     }
 
     /// Put the fixed facts and any earlier change on the page.

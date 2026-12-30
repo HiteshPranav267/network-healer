@@ -157,6 +157,26 @@ fn handle(mut stream: TcpStream, app: Shared, port: u16, busy: Arc<AtomicBool>, 
         }
         return fix(s, &app, &fixer, what).ok();
     }
+    // The privacy view lists this computer's programs: same key to run or read.
+    if request.method == "POST"
+        && let Some(what) = request.path.strip_prefix("/privacy/")
+    {
+        if !ours || fixer.key.is_empty() || request.key != fixer.key {
+            return respond(s, "403 Forbidden", "text/plain", "Open the address printed in the terminal.").ok();
+        }
+        return match what {
+            "run" => match fixer.check_privacy(&app) {
+                Ok(()) => respond(s, "202 Accepted", "text/plain", "started"),
+                Err(why) => respond(s, "409 Conflict", "text/plain", &why),
+            },
+            "show" => {
+                let body = serde_json::to_string(&lock(&app).privacy.report).unwrap_or_default();
+                respond(s, "200 OK", "application/json", &body)
+            }
+            _ => respond(s, "404 Not Found", "text/plain", "Not here."),
+        }
+        .ok();
+    }
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => respond(s, "200 OK", "text/html", PAGE),
         ("GET", "/app.js") => respond(s, "200 OK", "text/javascript", SCRIPT),
@@ -244,7 +264,7 @@ mod tests {
             get(port, &request)
         };
         let ours = "http://127.0.0.1:PORT";
-        for path in ["/fix/plan/quad9", "/fix/apply/quad9", "/fix/undo"] {
+        for path in ["/fix/plan/quad9", "/fix/apply/quad9", "/fix/undo", "/privacy/run", "/privacy/show"] {
             assert!(send("POST", path, ours, "wrong").starts_with("HTTP/1.1 403"));
             assert!(send("POST", path, ours, "").starts_with("HTTP/1.1 403"));
             assert!(send("POST", path, "http://evil.example", "s3cret").starts_with("HTTP/1.1 403"));
@@ -253,5 +273,13 @@ mod tests {
         assert!(send("POST", "/fix/apply/quad9", ours, "s3cret").starts_with("HTTP/1.1 409"), "no plan yet");
         assert!(send("POST", "/fix/plan/quad9", ours, "s3cret").contains("9.9.9.9"));
         assert!(send("POST", "/fix/apply/quad9", ours, "s3cret").starts_with("HTTP/1.1 202"));
+
+        // The privacy result is not in what anyone can read without the key.
+        assert!(send("POST", "/privacy/run", ours, "s3cret").starts_with("HTTP/1.1 202"));
+        while lock(&app).privacy.report.is_none() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(send("POST", "/privacy/show", ours, "s3cret").contains("oldsync"));
+        assert!(!lock(&app).snapshot().contains("oldsync"));
     }
 }

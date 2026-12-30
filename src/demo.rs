@@ -6,6 +6,7 @@ use crate::dnsfix::{Cmd, Os, Runner, Store};
 use crate::fixer::Fixer;
 use crate::oui::Makers;
 use crate::parse::{Link, Reach};
+use crate::privacy::{Browser, Firewall, Gathered, Identity, Mapping, Proc, Resolvers, Router, Rule, Socket};
 use crate::state::{Lookup, Network, Shared, lock, now};
 use crate::track::{Seen, Source};
 use crate::wifi::{Radio, Wifi};
@@ -65,6 +66,104 @@ pub fn fixer(chosen: Chosen, key: String) -> Fixer {
         })
     };
     Fixer::new(Os::Windows, Box::new(Pretend(chosen)), Store::Memory(Mutex::new(None)), Box::new(link), Ok(()), key)
+        .with_audit(Box::new(|progress| {
+            progress("Reading a made-up laptop...");
+            thread::sleep(Duration::from_millis(800));
+            exposure()
+        }))
+}
+
+/// A made-up laptop for the privacy view. Every program, rule and address here
+/// is invented (the public addresses are from the documentation blocks).
+pub fn exposure() -> Gathered {
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let proc = |pid: u32, name: &str, path: &str, service: &str| {
+        let services = (!service.is_empty()).then(|| service.to_string()).into_iter().collect();
+        (pid, Proc { name: name.into(), path: path.into(), services })
+    };
+    let out = |pid, to: &str, port| Socket {
+        listening: false,
+        local: ip("192.168.1.23"),
+        local_port: 50000,
+        remote: ip(to),
+        remote_port: port,
+        pid,
+    };
+    let listen = |pid, on: &str, port| Socket {
+        listening: true,
+        local: ip(on),
+        local_port: port,
+        remote: ip("0.0.0.0"),
+        remote_port: 0,
+        pid,
+    };
+    let rule = |program: &str, name: &str, ports: &str, profiles: &str| Rule {
+        profiles: profiles.into(),
+        program: program.into(),
+        protocol: "TCP".into(),
+        ports: ports.into(),
+        name: name.into(),
+    };
+    let python = "C:\\Demo\\python.exe";
+    let share = "C:\\Demo\\photoshare.exe";
+    Gathered {
+        procs: [
+            proc(101, "browser.exe", "", ""),
+            proc(102, "svchost.exe", "", "CryptSvc"),
+            proc(103, "oldsync.exe", "", ""),
+            proc(104, "python.exe", python, ""),
+            proc(105, "photoshare.exe", share, ""),
+            proc(4, "System", "", ""),
+        ]
+        .into(),
+        sockets: Some(vec![
+            out(101, "203.0.113.10", 443),
+            out(101, "203.0.113.11", 443),
+            out(101, "198.51.100.7", 5228),
+            out(102, "203.0.113.80", 80),
+            out(103, "198.51.100.21", 80),
+            listen(104, "0.0.0.0", 8000),
+            listen(105, "0.0.0.0", 7777),
+            listen(4, "0.0.0.0", 445),
+            listen(101, "127.0.0.1", 9222),
+        ]),
+        firewall: Firewall {
+            profile: Some("Public".into()),
+            on: Some(true),
+            rules: Some(vec![
+                rule(python, "python (made up)", "Any", "Public"),
+                rule(share, "Photo Share", "7777", "Private, Public"),
+            ]),
+        },
+        dns: Some(vec![Resolvers {
+            adapter: "Wi-Fi (made up)".into(),
+            servers: vec![ip("192.168.1.1")],
+            doh: Some(false),
+        }]),
+        browsers: vec![
+            Browser { name: "Chrome".into(), mode: Some("automatic".into()) },
+            Browser { name: "Edge".into(), mode: Some("secure".into()) },
+        ],
+        resolver: Some((Ipv4Addr::new(203, 0, 113, 53), Some("resolver.provider.example".into()))),
+        identities: vec![
+            Identity { server: Ipv4Addr::new(1, 1, 1, 1), reply: Some((0, Some("XYZ (made up)".into()))) },
+            Identity { server: Ipv4Addr::new(9, 9, 9, 9), reply: None },
+        ],
+        made_up: Some((3, 0)),
+        router: Some(Router {
+            address: Ipv4Addr::new(192, 168, 1, 1),
+            open: vec![53, 80],
+            page: Some((200, None)),
+            mappings: Some(vec![Mapping {
+                external: "51413".into(),
+                protocol: "TCP".into(),
+                client: "192.168.1.15".into(),
+                internal: "51413".into(),
+                description: "game server (made up)".into(),
+            }]),
+        }),
+        wifi: wifi().link,
+    }
 }
 
 /// (last byte, mac tail or private first byte, name, source, usual delay)
@@ -169,6 +268,8 @@ fn wifi() -> Wifi {
             rx_mbps: Some(866.7),
             tx_mbps: Some(650.0),
             standard: Some("802.11ac".into()),
+            security: Some("WPA2-Personal".into()),
+            cipher: Some("CCMP".into()),
             ..radio("Demo Home", 149, "74%")
         }),
         nearby: vec![

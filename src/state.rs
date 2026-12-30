@@ -5,6 +5,7 @@ use crate::diagnose::{self, DnsFact, Facts, Report};
 use crate::fixer;
 use crate::health::{Health, State, Window};
 use crate::oui::Makers;
+use crate::privacy;
 use crate::track::{Device, Event, Tracker};
 use crate::wifi::Wifi;
 use serde::Serialize;
@@ -38,8 +39,18 @@ pub struct Lookup {
     pub at: u64,
 }
 
+/// The privacy check's progress and result. The result lists programs, so it
+/// is not in the snapshot: it is fetched with the key.
+#[derive(Default)]
+pub struct Privacy {
+    pub at: Option<u64>,
+    pub progress: Option<String>,
+    pub report: Option<privacy::Report>,
+}
+
 #[derive(Default)]
 pub struct App {
+    pub privacy: Privacy,
     pub demo: bool,
     pub network: Option<Network>,
     pub problem: Option<String>,
@@ -89,6 +100,8 @@ struct Snapshot<'a> {
     swept_at: Option<u64>,
     diagnosis: Report,
     fix: &'a fixer::View,
+    privacy_at: Option<u64>,
+    privacy_progress: &'a Option<String>,
 }
 
 /// One sentence for the top of the page. "Well" needs measurements behind it.
@@ -190,6 +203,8 @@ impl App {
             swept_at: self.swept_at,
             diagnosis,
             fix: &self.fix,
+            privacy_at: self.privacy.at,
+            privacy_progress: &self.privacy.progress,
         };
         serde_json::to_string(&snapshot).unwrap_or_else(|_| "{}".into())
     }

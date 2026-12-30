@@ -28,9 +28,9 @@ p { margin: .3rem 0; }
 
 main { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); padding-bottom: 3rem; }
 @media (min-width: 62rem) {
-  main { grid-template-columns: minmax(0, 1fr) 20rem; grid-template-rows: auto auto 1fr; align-items: start; }
-  .index, .diagnosis, .sheet { grid-column: 1; }
-  .notes { grid-column: 2; grid-row: 1 / span 3; }
+  main { grid-template-columns: minmax(0, 1fr) 20rem; grid-template-rows: auto auto auto 1fr; align-items: start; }
+  .index, .diagnosis, .privacy, .sheet { grid-column: 1; }
+  .notes { grid-column: 2; grid-row: 1 / span 4; }
 }
 section { min-width: 0; }
 .notes { display: grid; gap: 1.3rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); align-content: start; }
@@ -73,7 +73,7 @@ section { min-width: 0; }
 .tag.left { color: var(--faint); }
 .internet { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); font-style: italic; letter-spacing: .3em; text-transform: uppercase; font-size: .9rem; white-space: nowrap; }
 
-body.stale #chart, body.stale .notes, body.stale .diagnosis { opacity: .5; filter: grayscale(1); }
+body.stale #chart, body.stale .notes, body.stale .diagnosis, body.stale .privacy { opacity: .5; filter: grayscale(1); }
 body.stale .stamp #age { color: var(--warn); font-weight: bold; }
 
 .verdict.down, .verdict.slow { color: var(--warn); }
@@ -120,6 +120,11 @@ details li { border-bottom: 1px dotted var(--rule); padding: .15rem 0; }
 fieldset { border: 1px solid var(--ink); margin: .6rem 0; padding: .4rem .7rem .7rem; min-width: 0; }
 #choices label { display: flex; gap: .5rem; padding: .3rem 0; cursor: pointer; overflow-wrap: anywhere; }
 #choices small { display: block; color: var(--faint); }
+#privacy-run { border: 1px solid var(--ink); background: var(--paper); padding: .35rem .9rem; cursor: pointer; }
+.wide { overflow-x: auto; }
+.wide th { font-variant: small-caps; border-bottom: 1px solid var(--ink); }
+.wide th, .wide td { overflow-wrap: break-word; min-width: 4rem; text-align: left; }
+.privacy h3 { font-size: 1rem; margin: .9rem 0 .2rem; }
 #record { border: 2px solid var(--ink); padding: .4rem .7rem .7rem; margin: .6rem 0; }
 #fix button, .actions button { border: 1px solid var(--ink); background: var(--paper); padding: .35rem .9rem; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }

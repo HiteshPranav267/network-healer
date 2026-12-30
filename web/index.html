@@ -58,6 +58,27 @@
     </details>
   </section>
 
+  <section class="privacy" aria-labelledby="h-privacy">
+    <h2 id="h-privacy">Privacy and exposure</h2>
+    <p>What talks to the internet from this laptop, what the network can reach, and who sees your lookups. It only reads: nothing is changed.</p>
+    <p class="plain">The check sends: a name lookup for <code>whoami.akamai.net</code> and one made-up name to your own DNS server, an identity question to 1.1.1.1 and 9.9.9.9, and to your router a few connections and a read-only UPnP question.</p>
+    <button type="button" id="privacy-run">Run the privacy check</button>
+    <p id="privacy-message" role="status"></p>
+    <div id="privacy-result" hidden>
+      <p id="privacy-verdict"></p>
+      <ul id="privacy-findings"></ul>
+      <div id="privacy-tables"></div>
+      <details>
+        <summary id="privacy-ok-title"></summary>
+        <ul id="privacy-ok" class="plain"></ul>
+      </details>
+      <details open>
+        <summary id="privacy-unchecked-title"></summary>
+        <ul id="privacy-unchecked" class="plain"></ul>
+      </details>
+    </div>
+  </section>
+
   <div class="notes">
     <section aria-labelledby="h-router">
       <h2 id="h-router">Your router</h2>

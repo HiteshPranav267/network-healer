@@ -1,3 +1,4 @@
+mod audit;
 mod demo;
 mod diagnose;
 mod dns;
@@ -11,6 +12,7 @@ mod oui;
 mod parse;
 mod ping;
 mod platform;
+mod privacy;
 mod server;
 mod state;
 mod track;

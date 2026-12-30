@@ -93,7 +93,7 @@ pub fn friendly_name(xml: &str) -> Option<String> {
     clean(&decoded)
 }
 
-fn fetch(ip: Ipv4Addr, port: u16, path: &str) -> Option<String> {
+pub fn fetch(ip: Ipv4Addr, port: u16, path: &str) -> Option<String> {
     let address = SocketAddr::from((ip, port));
     let mut stream = TcpStream::connect_timeout(&address, WAIT).ok()?;
     stream.set_read_timeout(Some(WAIT)).ok()?;

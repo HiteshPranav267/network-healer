@@ -17,6 +17,9 @@ pub struct Radio {
     pub rx_mbps: Option<f64>,
     pub tx_mbps: Option<f64>,
     pub standard: Option<String>,
+    /// As the system words it, e.g. "WPA2-Personal" and "CCMP".
+    pub security: Option<String>,
+    pub cipher: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -51,6 +54,8 @@ fn netsh_field(r: &mut Radio, key: &str, value: &str) {
         "Channel" => r.channel = value.parse().ok(),
         "Signal" => r.signal = text(),
         "Radio type" => r.standard = text(),
+        "Authentication" => r.security = text(),
+        "Cipher" => r.cipher = text(),
         "Receive rate (Mbps)" => r.rx_mbps = value.parse().ok(),
         "Transmit rate (Mbps)" => r.tx_mbps = value.parse().ok(),
         _ => {}
@@ -261,6 +266,7 @@ pub fn airport(text: &str) -> (Option<Radio>, Vec<Radio>) {
                 "Signal / Noise" => r.signal = value.split_once('/').map(|(s, _)| s.trim().to_string()),
                 "Transmit Rate" => r.tx_mbps = value.parse().ok(),
                 "PHY Mode" => r.standard = Some(value.to_string()),
+                "Security" => r.security = Some(value.to_string()),
                 _ => {}
             }
         }

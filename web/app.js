@@ -395,6 +395,47 @@ $('undo').addEventListener('click', () => {
   post('/fix/undo').catch(fail);
 });
 
+// ---- privacy and exposure ----
+
+let privacyShown = null; // the time of the result on screen
+
+function table(t) {
+  const row = (cells, tag) => el('tr', {}, ...cells.map(c => el(tag, { textContent: c })));
+  // Scrolls sideways by itself on a narrow screen.
+  const box = el('div', { className: 'wide', tabIndex: 0 }, el('table', {}, el('thead', {}, row(t.head, 'th')), el('tbody', {}, ...t.rows.map(r => row(r, 'td')))));
+  return el('div', {}, el('h3', { textContent: t.title }), box);
+}
+
+function showPrivacy(r, at) {
+  const n = r.findings.length;
+  $('privacy-result').hidden = false;
+  $('privacy-verdict').textContent = `Checked at ${clock(at)}. ${n ? `${n} thing${n > 1 ? 's' : ''} to look at.` : 'Nothing found in what could be read.'}`;
+  $('privacy-findings').replaceChildren(...r.findings.map(finding));
+  $('privacy-tables').replaceChildren(...r.tables.map(table));
+  for (const part of ['ok', 'unchecked']) {
+    $('privacy-' + part).replaceChildren(...r[part].map(t => el('li', { textContent: t })));
+  }
+  $('privacy-ok-title').textContent = `Checked, nothing to report (${r.ok.length})`;
+  $('privacy-unchecked-title').textContent = `Not measured (${r.unchecked.length})`;
+}
+
+function drawPrivacy(s) {
+  $('privacy-run').disabled = !key || s.privacy_progress !== null;
+  if (!key) $('privacy-message').textContent = 'To run this, open the address printed in the terminal.';
+  else if (s.privacy_progress !== null) $('privacy-message').textContent = s.privacy_progress;
+  if (s.privacy_at !== null && s.privacy_at !== privacyShown && key) {
+    privacyShown = s.privacy_at;
+    $('privacy-message').textContent = '';
+    post('/privacy/show').then(r => r.json()).then(r => showPrivacy(r, s.privacy_at))
+      .catch(e => { $('privacy-message').textContent = e.message; });
+  }
+}
+
+$('privacy-run').addEventListener('click', () => {
+  $('privacy-run').disabled = true;
+  post('/privacy/run').catch(e => { $('privacy-message').textContent = e.message; });
+});
+
 // A button, not a link: a link would replace the key in the address.
 $('skip').addEventListener('click', () => $('index').focus());
 
@@ -490,6 +531,7 @@ function draw() {
   const here = s.devices.filter(d => d.status === 'here').length;
   $('where').textContent = !n ? '' : s.swept_at === null ? 'Looking around...' : `${here} here on ${n.address}/${n.prefix}${n.swept > n.prefix ? `, only a /${n.swept} of it searched` : ''}`;
   drawDiagnosis(s);
+  drawPrivacy(s);
   drawChart(s);
   drawGauge('router', s.router, s.now);
   drawGauge('internet', s.internet, s.now);
