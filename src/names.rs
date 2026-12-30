@@ -14,7 +14,9 @@ pub fn clean(name: &str) -> Option<String> {
     let s: String = name
         .chars()
         // Control characters, and the ones that reorder text on screen.
-        .filter(|&c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .filter(|&c| {
+            !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
         .take(63)
         .collect();
     let s = s.trim().trim_end_matches('.').trim();

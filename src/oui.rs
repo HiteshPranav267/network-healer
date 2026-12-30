@@ -12,9 +12,7 @@ pub const SOURCE: &str = "https://standards-oui.ieee.org/oui/oui.csv";
 
 /// Bit 0x02 of the first byte: made up by the device, not assigned to a maker.
 pub fn is_private_mac(mac: &str) -> bool {
-    mac.get(..2)
-        .and_then(|h| u8::from_str_radix(h, 16).ok())
-        .is_some_and(|b| b & 0x02 != 0)
+    mac.get(..2).and_then(|h| u8::from_str_radix(h, 16).ok()).is_some_and(|b| b & 0x02 != 0)
 }
 
 /// One CSV record: fields may be quoted and may contain commas and "".
@@ -50,8 +48,7 @@ impl Makers {
                 let (hex, name) = (f.get(1)?, f.get(2)?.trim());
                 // These two are not makers: the block is split up or secret.
                 let hidden = name == "IEEE Registration Authority" || name == "Private";
-                (hex.len() == 6 && !hidden && !name.is_empty())
-                    .then(|| (hex.to_ascii_lowercase(), name.to_string()))
+                (hex.len() == 6 && !hidden && !name.is_empty()).then(|| (hex.to_ascii_lowercase(), name.to_string()))
             })
             .collect();
         Makers(map)

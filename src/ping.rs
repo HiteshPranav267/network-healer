@@ -46,11 +46,7 @@ pub fn ping(target: Ipv4Addr, timeout: Duration) -> Option<f64> {
 #[cfg(not(windows))]
 pub fn ping(target: Ipv4Addr, timeout: Duration) -> Option<f64> {
     // macOS takes -W in milliseconds, Linux in seconds.
-    let wait = if cfg!(target_os = "macos") {
-        timeout.as_millis()
-    } else {
-        timeout.as_millis().div_ceil(1000)
-    };
+    let wait = if cfg!(target_os = "macos") { timeout.as_millis() } else { timeout.as_millis().div_ceil(1000) };
     let out = std::process::Command::new("ping")
         .args(["-n", "-c", "1", "-W", &wait.to_string(), &target.to_string()])
         .env("LC_ALL", "C")

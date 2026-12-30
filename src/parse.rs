@@ -1,6 +1,9 @@
 //! Readers for what each operating system prints. All are plain functions on
 //! text, so every OS's format is tested wherever `cargo test` runs.
 
+// Each OS calls only its own readers; all of them are tested everywhere.
+#![allow(dead_code)]
+
 use crate::net;
 use std::net::Ipv4Addr;
 
@@ -88,9 +91,7 @@ pub fn windows_ipconfig(text: &str, own: Ipv4Addr) -> (Option<String>, Vec<Ipv4A
         }
         blocks.last_mut().unwrap().push(line);
     }
-    let has_own = |b: &&Vec<&str>| {
-        b.iter().any(|l| l.split([' ', ':', '(']).any(|w| ip(w) == Some(own)))
-    };
+    let has_own = |b: &&Vec<&str>| b.iter().any(|l| l.split([' ', ':', '(']).any(|w| ip(w) == Some(own)));
     let Some(block) = blocks.iter().find(has_own) else {
         return (None, Vec::new());
     };
@@ -207,10 +208,7 @@ pub fn linux_neigh(text: &str) -> Vec<Neighbour> {
 
 /// `/etc/resolv.conf`.
 pub fn resolv_conf(text: &str) -> Vec<Ipv4Addr> {
-    text.lines()
-        .filter_map(|l| l.trim().strip_prefix("nameserver"))
-        .filter_map(|v| ip(v.trim()))
-        .collect()
+    text.lines().filter_map(|l| l.trim().strip_prefix("nameserver")).filter_map(|v| ip(v.trim())).collect()
 }
 
 // ---- macOS ----

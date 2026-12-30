@@ -7,7 +7,11 @@ pub const WINDOW: usize = 60;
 
 /// Each sample is a round trip in ms, or None for a ping with no reply.
 #[derive(Default, Clone)]
-pub struct Window(VecDeque<(u64, Option<f64>)>);
+pub struct Window {
+    samples: VecDeque<(u64, Option<f64>)>,
+    /// A reply was seen at some time, even if it has left the window.
+    pub ever_answered: bool,
+}
 
 pub fn median(mut v: Vec<f64>) -> Option<f64> {
     v.sort_by(f64::total_cmp);
@@ -62,26 +66,27 @@ pub const INTERNET: Limits = Limits { slow_ms: 150.0, loss_pct: 5.0, jitter_ms: 
 
 impl Window {
     pub fn push(&mut self, at: u64, ms: Option<f64>) {
-        if self.0.len() == WINDOW {
-            self.0.pop_front();
+        if self.samples.len() == WINDOW {
+            self.samples.pop_front();
         }
-        self.0.push_back((at, ms));
+        self.ever_answered |= ms.is_some();
+        self.samples.push_back((at, ms));
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        *self = Window::default();
     }
 
     /// The last few pings all went unanswered.
     pub fn silent_lately(&self) -> bool {
-        self.0.len() >= 3 && self.0.iter().rev().take(5).all(|s| s.1.is_none())
+        self.samples.len() >= 3 && self.samples.iter().rev().take(5).all(|s| s.1.is_none())
     }
 
     /// `works` is other evidence that the far end is fine although it does not
     /// answer ping.
     pub fn health(&self, what: &str, limits: &Limits, works: bool) -> Health {
-        let replies: Vec<f64> = self.0.iter().filter_map(|s| s.1).collect();
-        let sent = self.0.len();
+        let replies: Vec<f64> = self.samples.iter().filter_map(|s| s.1).collect();
+        let sent = self.samples.len();
         let median_ms = median(replies.clone());
         let jitter_ms = jitter(&replies);
         let loss_pct = (sent > 0).then(|| (sent - replies.len()) as f64 * 100.0 / sent as f64);
@@ -90,17 +95,26 @@ impl Window {
             (State::Unknown, format!("Still measuring {what}."))
         } else if self.silent_lately() {
             if works {
-                (State::Silent, format!("{what} does not answer pings, but other traffic gets through. Its delay is not measured."))
+                (
+                    State::Silent,
+                    format!("{what} does not answer pings, but other traffic gets through. Its delay is not measured."),
+                )
             } else {
-                (State::Down, format!("No answer from {what} to the last pings."))
+                (State::Down, format!("{what} has not answered the last pings."))
             }
         } else if let (Some(loss), Some(mid)) = (loss_pct, median_ms) {
             // One lost ping among very few is not yet a pattern.
             let lossy = loss >= limits.loss_pct && sent - replies.len() >= 2;
             if lossy {
-                (State::Slow, format!("{what} answers, but {loss:.0}% of pings get no reply. Calls and games will stutter."))
+                (
+                    State::Slow,
+                    format!("{what} answers, but {loss:.0}% of pings get no reply. Calls and games will stutter."),
+                )
             } else if mid > limits.slow_ms {
-                (State::Slow, format!("{what} answers slowly: {mid:.0} ms is above the usual {:.0} ms.", limits.slow_ms))
+                (
+                    State::Slow,
+                    format!("{what} answers slowly: {mid:.0} ms is above the usual {:.0} ms.", limits.slow_ms),
+                )
             } else if jitter_ms.is_some_and(|j| j > limits.jitter_ms) {
                 (State::Slow, format!("{what} answers unevenly: the delay keeps jumping, which hurts calls."))
             } else {
@@ -109,15 +123,7 @@ impl Window {
         } else {
             (State::Unknown, format!("Still measuring {what}."))
         };
-        Health {
-            state,
-            words,
-            median_ms,
-            loss_pct,
-            jitter_ms,
-            sent,
-            samples: self.0.iter().copied().collect(),
-        }
+        Health { state, words, median_ms, loss_pct, jitter_ms, sent, samples: self.samples.iter().copied().collect() }
     }
 }
 

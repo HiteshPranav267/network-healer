@@ -1,12 +1,106 @@
-#![allow(dead_code)]
+mod demo;
 mod dns;
 mod health;
+mod monitor;
 mod names;
 mod net;
 mod oui;
 mod parse;
 mod ping;
 mod platform;
+mod server;
+mod state;
+mod track;
 mod wifi;
 
-fn main() {}
+use std::net::Ipv4Addr;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+const HELP: &str = "network-healer: see your home network as a live map.
+
+Usage: network-healer [options]
+
+  --demo            a made-up household; nothing is probed
+  --demo-outage     the same, with the internet down
+  --port N          serve on this port (default: any free one)
+  --address A.B.C.D use the network this local address is on
+  --no-open         do not open the browser
+  --get-makers      download IEEE's list of device makers, then stop
+  --help            this text";
+
+#[derive(Default)]
+struct Options {
+    scene: Option<demo::Scene>,
+    port: u16,
+    address: Option<Ipv4Addr>,
+    no_open: bool,
+    get_makers: bool,
+    help: bool,
+}
+
+fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut o = Options::default();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--demo" => o.scene = Some(demo::Scene::Home),
+            "--demo-outage" => o.scene = Some(demo::Scene::Outage),
+            "--port" => o.port = value()?.parse().map_err(|_| "--port needs a number")?,
+            "--address" => o.address = Some(value()?.parse().map_err(|_| "--address needs an IPv4 address")?),
+            "--no-open" => o.no_open = true,
+            "--get-makers" => o.get_makers = true,
+            "--help" | "-h" => o.help = true,
+            _ => return Err(format!("unknown option {arg}")),
+        }
+    }
+    Ok(o)
+}
+
+fn main() -> ExitCode {
+    let o = match options(std::env::args().skip(1)) {
+        Ok(o) => o,
+        Err(why) => {
+            eprintln!("{why}\n\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    if o.help {
+        println!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    if o.get_makers {
+        return match oui::download() {
+            Ok(m) => {
+                println!("Saved {} maker prefixes from {}", m.len(), oui::SOURCE);
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let listener = match server::bind(o.port) {
+        Ok(l) => l,
+        Err(why) => {
+            eprintln!("Could not open a port on 127.0.0.1: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let url = format!("http://{}", listener.local_addr().expect("a bound socket has an address"));
+    let app = state::Shared::default();
+    match o.scene {
+        Some(scene) => demo::start(app.clone(), scene),
+        None => {
+            state::lock(&app).makers = Arc::new(oui::Makers::load());
+            monitor::start(app.clone(), o.address);
+        }
+    }
+    println!("Network Healer is at {url}\nPress Ctrl+C to stop.");
+    if !o.no_open {
+        platform::open_browser(&url);
+    }
+    server::serve(listener, app);
+    ExitCode::SUCCESS
+}

@@ -1,6 +1,9 @@
 //! This laptop's own Wi-Fi link and the networks it can hear. A value the OS
 //! does not give is left out, never guessed.
 
+// Each OS calls only its own readers; all of them are tested everywhere.
+#![allow(dead_code)]
+
 use crate::platform;
 use serde::Serialize;
 
@@ -208,7 +211,8 @@ pub fn read() -> Wifi {
     let link = platform::run("iw", &["dev", &iface, "link"]).and_then(|t| iw_link(&t));
     let note = link.is_none().then(|| "Not available, because `iw` is missing or Wi-Fi is not connected.".to_string());
     let list = platform::run("nmcli", &["-t", "-f", "SIGNAL,CHAN,SSID", "dev", "wifi", "list", "--rescan", "no"]);
-    let nearby_note = list.is_none().then(|| "Not available, because NetworkManager (`nmcli`) is not here.".to_string());
+    let nearby_note =
+        list.is_none().then(|| "Not available, because NetworkManager (`nmcli`) is not here.".to_string());
     Wifi { link, nearby: nmcli_nearby(&list.unwrap_or_default()), note, nearby_note }
 }
 
@@ -220,12 +224,10 @@ pub fn airport(text: &str) -> (Option<Radio>, Vec<Radio>) {
     let (mut link, mut nearby) = (None, Vec::new());
     let mut section = None; // (is current, indent of the heading)
     let mut current: Option<(bool, Radio)> = None;
-    let finish = |c: &mut Option<(bool, Radio)>, link: &mut Option<Radio>, nearby: &mut Vec<Radio>| {
-        match c.take() {
-            Some((true, r)) => *link = Some(r),
-            Some((false, r)) => nearby.push(r),
-            None => {}
-        }
+    let finish = |c: &mut Option<(bool, Radio)>, link: &mut Option<Radio>, nearby: &mut Vec<Radio>| match c.take() {
+        Some((true, r)) => *link = Some(r),
+        Some((false, r)) => nearby.push(r),
+        None => {}
     };
     for line in text.lines() {
         let indent = line.len() - line.trim_start().len();
@@ -314,7 +316,10 @@ There is 1 interface on the system:
 
     #[test]
     fn netsh_refusals() {
-        assert!(netsh_problem("Network shell commands need location permission to access WLAN information.").contains("location access"));
+        assert!(
+            netsh_problem("Network shell commands need location permission to access WLAN information.")
+                .contains("location access")
+        );
         assert!(netsh_problem("There is no wireless interface on the system.").contains("no Wi-Fi adapter"));
         assert!(netsh_problem("Es gibt 1 Schnittstelle").contains("not understood"));
     }

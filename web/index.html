@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network Healer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.5' fill='%23f4ecd8' stroke='%231c2b36'/%3E%3Cpath d='M8 1.5 9.6 8 8 14.5 6.4 8Z' fill='%231c2b36'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#index">Skip to the list of devices</a>
+<header>
+  <p class="title">Network Healer <span>chart of this network</span></p>
+  <h1 id="headline" aria-live="polite">Waiting for the first reading.</h1>
+  <p class="stamp"><span id="age">No news yet</span><span id="where"></span><span id="demo" hidden>Demonstration: every device here is made up</span></p>
+</header>
+
+<main>
+  <section class="sheet" aria-labelledby="chart-title">
+    <h2 id="chart-title" class="hidden">Map of the network</h2>
+    <div id="chart">
+      <svg id="lines" aria-hidden="true"></svg>
+      <div id="marks"></div>
+    </div>
+    <p class="legend">
+      <span><i class="key here"></i>here</span>
+      <span><i class="key quiet"></i>not confirmed</span>
+      <span><i class="key left"></i>gone</span>
+      <span>Rings show how long a device takes to answer this laptop, not where it is in your home.</span>
+    </p>
+  </section>
+
+  <div class="notes">
+    <section aria-labelledby="h-router">
+      <h2 id="h-router">Your router</h2>
+      <div id="router" class="gauge"></div>
+    </section>
+    <section aria-labelledby="h-internet">
+      <h2 id="h-internet">The internet</h2>
+      <div id="internet" class="gauge"></div>
+    </section>
+    <section aria-labelledby="h-dns">
+      <h2 id="h-dns">Looking up names</h2>
+      <p class="plain">A DNS server turns a name into an address. Time to answer:</p>
+      <table id="dns"></table>
+    </section>
+    <section aria-labelledby="h-wifi">
+      <h2 id="h-wifi">This laptop's Wi-Fi</h2>
+      <div id="wifi"></div>
+    </section>
+    <section aria-labelledby="h-log">
+      <h2 id="h-log">Comings and goings</h2>
+      <ol id="log"></ol>
+    </section>
+  </div>
+
+  <section class="index" id="index" tabindex="-1" aria-labelledby="h-index">
+    <h2 id="h-index">Everything on the chart</h2>
+    <ul id="list"></ul>
+    <div id="makers" hidden>
+      <p id="makers-text"></p>
+      <button type="button" id="get-makers">Download the list from IEEE</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="detail" aria-labelledby="d-name">
+  <h2 id="d-name"></h2>
+  <dl id="d-facts"></dl>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

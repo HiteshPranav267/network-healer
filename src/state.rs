@@ -1,0 +1,168 @@
+//! Everything the page is told, in one struct. It is sent whole every time, so
+//! the page can never mix an old part with a new one.
+
+use crate::health::{Health, State, Window};
+use crate::oui::Makers;
+use crate::track::{Device, Event, Tracker};
+use crate::wifi::Wifi;
+use serde::Serialize;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Network {
+    pub address: String,
+    pub prefix: u8,
+    pub gateway: String,
+    /// The prefix actually swept; larger than `prefix` on a big network.
+    pub swept: u8,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Lookup {
+    pub server: String,
+    pub who: String,
+    /// None: no usable answer. `note` says what happened.
+    pub ms: Option<f64>,
+    pub note: Option<String>,
+    pub at: u64,
+}
+
+#[derive(Default)]
+pub struct App {
+    pub demo: bool,
+    pub network: Option<Network>,
+    pub problem: Option<String>,
+    pub tracker: Tracker,
+    pub router: Window,
+    pub internet: Window,
+    /// Other evidence that the far end works although it ignores ping.
+    pub router_works: bool,
+    pub internet_works: bool,
+    pub dns: Vec<Lookup>,
+    pub wifi: Option<Wifi>,
+    pub makers: Arc<Makers>,
+    pub makers_note: Option<String>,
+    pub swept_at: Option<u64>,
+    seq: u64,
+}
+
+pub type Shared = Arc<Mutex<App>>;
+
+/// A thread that panicked must not take the whole page down with it.
+pub fn lock(app: &Shared) -> MutexGuard<'_, App> {
+    app.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[derive(Serialize)]
+struct Snapshot<'a> {
+    seq: u64,
+    now: u64,
+    demo: bool,
+    headline: String,
+    mood: State,
+    problem: &'a Option<String>,
+    network: &'a Option<Network>,
+    devices: Vec<&'a Device>,
+    events: Vec<&'a Event>,
+    router: Health,
+    internet: Health,
+    dns: &'a [Lookup],
+    wifi: &'a Option<Wifi>,
+    makers: usize,
+    makers_note: &'a Option<String>,
+    swept_at: Option<u64>,
+}
+
+/// One sentence for the top of the page. "Well" needs measurements behind it.
+pub fn headline(router: State, internet: State, dns: &[Lookup]) -> (String, State) {
+    use State::*;
+    let answered = |l: &Lookup| l.ms.is_some();
+    let own_failed = dns.iter().any(|l| l.who == "your network's" && !answered(l));
+    let others_work = dns.iter().any(|l| l.who != "your network's" && answered(l));
+    let (words, mood) = match (router, internet) {
+        (Down, Down | Unknown) => ("Your router is not answering.", Down),
+        (Silent, Down) => ("The internet is not answering.", Down),
+        (_, Down) => ("Your router answers, but the internet does not.", Down),
+        _ if !dns.is_empty() && !dns.iter().any(answered) => {
+            ("No DNS server is answering, so names cannot be looked up.", Down)
+        }
+        _ if own_failed && others_work => ("Your network's DNS server is not answering, although others are.", Slow),
+        (Slow, _) => ("The link to your router is struggling.", Slow),
+        (_, Slow) => ("The internet connection is slow or unsteady.", Slow),
+        (Unknown, _) | (_, Unknown) => ("Still measuring.", Unknown),
+        (Silent, _) | (_, Silent) => ("Traffic gets through, though part of it cannot be measured.", Silent),
+        (Down, _) => ("Your router is not answering, yet the internet does.", Slow),
+        (Good, Good) if dns.is_empty() => ("Router and internet answer well. DNS not yet measured.", Unknown),
+        (Good, Good) => ("Router, internet and name lookups are answering well.", Good),
+    };
+    (words.to_string(), mood)
+}
+
+impl App {
+    pub fn snapshot(&mut self) -> String {
+        self.seq += 1;
+        let router = self.router.health("The router", &crate::health::ROUTER, self.router_works);
+        let internet = self.internet.health("The internet", &crate::health::INTERNET, self.internet_works);
+        let (headline, mood) = match &self.problem {
+            Some(p) => (p.clone(), State::Unknown),
+            None => headline(router.state, internet.state, &self.dns),
+        };
+        let mut devices: Vec<&Device> = self.tracker.devices.values().collect();
+        devices.sort_by_key(|d| d.num);
+        let snapshot = Snapshot {
+            seq: self.seq,
+            now: now(),
+            demo: self.demo,
+            headline,
+            mood,
+            problem: &self.problem,
+            network: &self.network,
+            devices,
+            events: self.tracker.events.iter().collect(),
+            router,
+            internet,
+            dns: &self.dns,
+            wifi: &self.wifi,
+            makers: self.makers.len(),
+            makers_note: &self.makers_note,
+            swept_at: self.swept_at,
+        };
+        serde_json::to_string(&snapshot).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lookup(who: &str, ms: Option<f64>) -> Lookup {
+        Lookup { server: "192.0.2.1".into(), who: who.into(), ms, note: None, at: 0 }
+    }
+
+    #[test]
+    fn headline_only_says_well_when_measured() {
+        use State::*;
+        let ok = [lookup("your network's", Some(5.0))];
+        assert_eq!(headline(Good, Good, &ok).1, Good);
+        assert_eq!(headline(Unknown, Unknown, &[]).1, Unknown);
+        assert_eq!(headline(Good, Unknown, &ok).1, Unknown);
+        assert_eq!(headline(Good, Good, &[]).1, Unknown);
+        assert_eq!(headline(Good, Down, &ok).1, Down);
+        assert_eq!(headline(Down, Unknown, &[]).1, Down);
+        let own_dead = [lookup("your network's", None), lookup("Cloudflare", Some(9.0))];
+        assert!(headline(Good, Good, &own_dead).0.contains("DNS server"));
+        assert_eq!(headline(Good, Good, &[lookup("your network's", None)]).1, Down);
+    }
+
+    #[test]
+    fn empty_app_claims_nothing() {
+        let v: serde_json::Value = serde_json::from_str(&App::default().snapshot()).unwrap();
+        assert_eq!(v["mood"], "unknown");
+        assert_eq!(v["router"]["state"], "unknown");
+        assert!(v["router"]["median_ms"].is_null() && v["wifi"].is_null());
+    }
+}

@@ -34,10 +34,7 @@ pub fn scan_targets(own: Ipv4Addr, prefix: u8) -> Option<(Vec<Ipv4Addr>, u8)> {
     let used = prefix.max(WIDEST_SCAN);
     let base = u32::from(own) & mask(used);
     let last = base | !mask(used);
-    let hosts: Vec<Ipv4Addr> = (base + 1..last)
-        .map(Ipv4Addr::from)
-        .filter(|&a| a != own && is_private(a))
-        .collect();
+    let hosts: Vec<Ipv4Addr> = (base + 1..last).map(Ipv4Addr::from).filter(|&a| a != own && is_private(a)).collect();
     Some((hosts, used))
 }
 
@@ -55,7 +52,9 @@ mod tests {
             assert!(is_private(ip(a)), "{a}");
         }
         // Includes the carrier-grade NAT range that VPNs such as Tailscale use.
-        for a in ["8.8.8.8", "1.1.1.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "100.64.0.1", "224.0.0.251", "127.0.0.1"] {
+        for a in
+            ["8.8.8.8", "1.1.1.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "100.64.0.1", "224.0.0.251", "127.0.0.1"]
+        {
             assert!(!is_private(ip(a)), "{a}");
         }
     }
