@@ -45,5 +45,8 @@ This project is not split into model/, rtl/, tb/: it has no hardware.
       DNS change offered only on a DNS fault; loss under 300 pings is "low"
       confidence. Still waiting for his check-question answers and a
       supervised first live run.
-- [ ] Stage 3
+- [ ] Stage 3. Part 1 done (30 Dec 2026): the privacy and exposure view (read
+      only, run on Windows 11; macOS and Linux readers untested), and "not sure
+      yet" for loss on under 300 pings. History, channel view and release
+      builds wait for Hitesh's go-ahead.
 - [ ] Stage 4

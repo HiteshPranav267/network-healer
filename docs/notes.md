@@ -233,3 +233,79 @@ Why this order:
 2. Why is the undo record written before the change and not after it succeeds?
 3. Why can the tests run the whole apply and roll back flow without being able
    to change your computer?
+
+## Stage 3, part 1: privacy and exposure
+
+### Can someone on the cafe Wi-Fi reach my laptop? (worked example)
+
+Three things must all be true, and each is read separately.
+
+| question | where it is read | example |
+|---|---|---|
+| is a program listening? | the TCP table | `python.exe` on `0.0.0.0:8000` |
+| beyond this computer? | the address it listens on | `0.0.0.0` means every adapter; `127.0.0.1` means only me |
+| does the firewall let it in? | Windows Firewall's allow rules | `python.exe`, any port, Public |
+
+All three: **high** confidence, "serving to more than this computer". If the
+rules cannot be read, the answer is "listening, reachability not measured", not
+"safe". `python -m http.server` listens on everything by default;
+`--bind 127.0.0.1` removes the second yes.
+
+A rule that allows a program on **any port** is wider than it looks: it covers
+whatever that program starts later, on whatever network the rule's profile
+names. "Public" is the cafe and college case.
+
+### Who sees my lookups
+- Plain DNS: the DNS server, and anyone on the path, reads every name.
+- Encrypted DNS (DoH): the path cannot; the chosen server still can.
+- Either way most encrypted connections still send the site's name in the first
+  packet (SNI), so the provider can see which sites you visit.
+- `whoami.akamai.net` answers with the address of whoever asked it, which is
+  the resolver that really did the work.
+- `CHAOS TXT id.server` asks a server which instance it is
+  ([RFC 4892](https://www.rfc-editor.org/rfc/rfc4892)). If something else is
+  answering for 1.1.1.1, it usually cannot say.
+- A random name should get "no such name". An address back means someone
+  rewrites answers.
+
+### Reading without admin
+| what | how | note |
+|---|---|---|
+| connections | `Get-NetTCPConnection`, `tasklist /svc` | a moment in time |
+| firewall rules | the `HNetCfg.FwPolicy2` COM object | the port-filter cmdlet says "Access is denied" without admin |
+| DoH per adapter | a registry key | missing key is read as "not set up" |
+| browser secure DNS | `dns_over_https.mode` in "Local State" | only that one value is taken |
+| router | TCP connects, one page, UPnP `Get` calls | nothing is logged in to |
+
+Rules naming "System" or no program, on any port, are ignored: Windows' own
+Wi-Fi Direct rules look like that but are limited in ways the rule list does
+not show, and counting them made file sharing look open when it was not.
+
+### Loss on few pings, on the top line
+The headline now follows the same rule as the finding. With 4 lost of 120
+pings it says "Not sure yet", not "slow". From 300 pings it may say slow.
+
+### Rust and C++, as they come up
+
+| Rust | closest C++ | difference that matters |
+|---|---|---|
+| `Option` field for every reading | a `bool valid` beside each value | you cannot forget to look at the flag |
+| `BTreeMap<u32, Proc>` | `std::map` | same, sorted by key |
+| `let [a, b] = v[..] else { return }` | check `size()` then index | the length check and the names are one line |
+| `thread::scope` | `std::jthread` | threads may borrow locals, since they cannot outlive the block |
+| `include_str!` in a test | reading the source file | done at compile time |
+
+### Not tested
+- The privacy check has run on one Windows 11 laptop. macOS and Linux readers
+  are written and parse made-up samples only; their firewall is not read.
+- No finding was confirmed from a second device.
+- The router there did not answer UPnP, so the forwarding-list reader has only
+  seen made-up replies.
+- Block rules, remote-address limits and UDP listeners are not read.
+
+### Check yourself
+1. A server listens on `127.0.0.1:8000` and the firewall allows Python on any
+   port. Can a phone on the same Wi-Fi open it? Why?
+2. You switch on encrypted DNS. What can your provider still see?
+3. Why does "the firewall rules could not be read" go under "not measured"
+   instead of "no rule found"?
