@@ -276,14 +276,6 @@ function drawWifi(wifi) {
     ));
   }
   if (wifi.note) parts.push(el('p', { className: 'plain', textContent: wifi.note }));
-  if (wifi.nearby.length) {
-    const radios = [...wifi.nearby].sort((a, b) => (a.channel || 0) - (b.channel || 0));
-    parts.push(el('h3', { className: 'plain', textContent: 'Access points it can hear' }), el('table', {}, ...radios.map(r => el('tr', {},
-      el('th', { textContent: r.ssid || 'name hidden' }),
-      el('td', { textContent: [has(r.channel) ? 'ch ' + r.channel : '', r.signal || ''].filter(Boolean).join(', ') }),
-    ))));
-  }
-  if (wifi.nearby_note) parts.push(el('p', { className: 'plain', textContent: wifi.nearby_note }));
   $('wifi').replaceChildren(...parts);
 }
 
@@ -410,6 +402,7 @@ function table(t) {
 function showPrivacy(r, at) {
   const n = r.findings.length;
   $('privacy-result').hidden = false;
+  $('privacy-run').textContent = 'Run the privacy check again';
   $('privacy-verdict').textContent = `Checked at ${clock(at)}. ${n ? `${n} thing${n > 1 ? 's' : ''} to look at.` : 'Nothing found in what could be read.'}`;
   $('privacy-findings').replaceChildren(...r.findings.map(finding));
   $('privacy-tables').replaceChildren(...r.tables.map(table));
@@ -437,8 +430,173 @@ $('privacy-run').addEventListener('click', () => {
   post('/privacy/run').catch(e => { $('privacy-message').textContent = e.message; });
 });
 
-// A button, not a link: a link would replace the key in the address.
+// Buttons, not links: a link would replace the key in the address.
 $('skip').addEventListener('click', () => $('index').focus());
+for (const button of document.querySelectorAll('[data-go]')) {
+  button.addEventListener('click', () => {
+    const heading = $(button.dataset.go);
+    heading.parentElement.scrollIntoView({ block: 'start' });
+    heading.focus({ preventScroll: true });
+  });
+}
+
+// ---- history ----
+
+let span = 'hour';
+let historyAsked = 0;
+let deleteArmed = 0;
+
+// One value per step; null breaks the line, so a gap is never drawn as zero.
+function line(values, marks, from, step, unit, label) {
+  // Drawn at the width it is shown at, so the lettering keeps its size.
+  const W = Math.max(240, $('history-internet').clientWidth || 600), H = 110, left = 46, right = W - 6, top = 8, floor = 90;
+  const known = values.filter(has);
+  const peak = Math.max(0, ...known);
+  const scale = [5, 10, 20, 50, 100, 200, 500, 1000, 2000].find(v => v >= peak) || Math.ceil(peak);
+  const x = i => left + (i + 0.5) / values.length * (right - left);
+  const y = v => floor - v / scale * (floor - top);
+  const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'trace past', role: 'img' });
+  chart.setAttribute('aria-label', known.length ? `${label}: between ${Math.min(...known)} and ${peak} ${unit}` : `${label}: nothing measured`);
+  const when = t => new Date(t).toLocaleString([], span === 'week' ? { weekday: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' });
+  chart.append(
+    svg('line', { x1: left, y1: floor, x2: right, y2: floor, class: 'axis' }),
+    svg('line', { x1: left, y1: top, x2: right, y2: top, class: 'axis', 'stroke-dasharray': '2 4' }),
+    svg('text', { x: left - 4, y: top + 4, 'text-anchor': 'end' }, `${scale} ${unit}`),
+    svg('text', { x: left - 4, y: floor + 4, 'text-anchor': 'end' }, '0'),
+    svg('text', { x: left, y: H - 4 }, when(from)),
+    svg('text', { x: (left + right) / 2, y: H - 4, 'text-anchor': 'middle' }, when(from + step * values.length / 2)),
+    svg('text', { x: right, y: H - 4, 'text-anchor': 'end' }, when(from + step * values.length)),
+  );
+  let path = '', joined = false;
+  values.forEach((v, i) => {
+    if (marks && marks[i] && marks[i] !== 'ok') chart.append(svg('line', { x1: x(i), y1: floor, x2: x(i), y2: floor - 14, class: 'lost ' + marks[i] }));
+    if (!has(v)) {
+      joined = false;
+      return;
+    }
+    path += `${joined ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
+    // A lone point between two gaps would otherwise be invisible.
+    if (!has(values[i - 1]) && !has(values[i + 1])) chart.append(svg('circle', { cx: x(i), cy: y(v), r: 1.6 }));
+    joined = true;
+  });
+  chart.append(svg('path', { d: path, class: 'line' }));
+  return chart;
+}
+
+function lossWords(all, limit) {
+  if (!all) return 'Nothing was measured in this time.';
+  const share = `${all.lost} of ${all.sent} pings lost (${all.loss_pct.toFixed(1)} %)`;
+  if (all.loss === 'over') return `${share}: over the ${limit} limit.`;
+  if (all.loss === 'unsure') return `${share}: not sure yet, too few pings to judge.`;
+  return `${share}.`;
+}
+
+function showHistory(h) {
+  $('history-result').hidden = false;
+  for (const [part, limit] of [['internet', "1 % (TRAI)"], ['router', "5 % (our heuristic)"]]) {
+    const b = h[part];
+    $(`history-${part}-words`).textContent = lossWords(h[part + '_all'], limit);
+    $(`history-${part}`).replaceChildren(line(b.map(p => p && p.median_ms), b.map(p => p && p.loss), h.from, h.step_ms, 'ms', 'Delay'));
+  }
+  $('history-devices').replaceChildren(line(h.devices, null, h.from, h.step_ms, '', 'Devices'));
+  const items = h.events.map(e => el('li', {},
+    el('time', { textContent: new Date(e.t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) }),
+    [e.what, e.name || e.ip].filter(Boolean).join(': '),
+  ));
+  $('history-events').replaceChildren(...(items.length ? items : [el('li', { textContent: 'Nothing came or went in this time.' })]));
+  $('history-where').textContent = h.off ? 'Recording is off (--no-history).'
+    : h.file ? `Kept only on this computer, for 7 days at most, in ${h.file}`
+    : 'Kept in memory only, and gone when the program stops.';
+  $('history-message').textContent = h.problem || '';
+}
+
+function loadHistory() {
+  if (!key) {
+    $('history-message').textContent = 'To see the history, open the address printed in the terminal.';
+    $('history-delete').disabled = true;
+    return;
+  }
+  historyAsked = Date.now();
+  post('/history/show/' + span).then(r => r.json()).then(showHistory)
+    .catch(e => { $('history-message').textContent = e.message; });
+}
+
+for (const button of document.querySelectorAll('[data-span]')) {
+  button.addEventListener('click', () => {
+    span = button.dataset.span;
+    for (const b of document.querySelectorAll('[data-span]')) b.setAttribute('aria-pressed', String(b === button));
+    loadHistory();
+  });
+}
+
+// Two presses, so one slip does not lose a week.
+$('history-delete').addEventListener('click', () => {
+  if (!deleteArmed) {
+    $('history-delete').textContent = 'Press again to delete everything recorded';
+    deleteArmed = setTimeout(disarm, 5000);
+    return;
+  }
+  disarm();
+  post('/history/delete').then(loadHistory).catch(e => { $('history-message').textContent = e.message; });
+});
+function disarm() {
+  clearTimeout(deleteArmed);
+  deleteArmed = 0;
+  $('history-delete').textContent = 'Delete history';
+}
+
+// ---- Wi-Fi channels ----
+
+let bandsDrawn = '';
+
+// 2.4 GHz signals are four channels wide, so they are drawn that wide.
+function bandChart(band) {
+  const five = band.name === '5 GHz';
+  const slots = five ? [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165]
+    : [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+  const W = Math.max(240, $('bands').clientWidth || 600), H = 130, floor = 108, top = 10;
+  const slot = W / slots.length;
+  const x = c => (slots.indexOf(c) + 0.5) * slot;
+  const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'band', role: 'img' });
+  chart.setAttribute('aria-label', `${band.name}: ${band.networks.length} access points heard, listed below`);
+  chart.append(svg('line', { x1: 0, y1: floor, x2: W, y2: floor, class: 'axis' }));
+  for (const c of slots) {
+    if (c < 1 || c > 14 && !five) continue;
+    if (five && ![36, 52, 100, 116, 132, 149, 165].includes(c) && c !== band.yours) continue;
+    chart.append(svg('text', { x: x(c), y: H - 6, 'text-anchor': 'middle', class: c === band.yours ? 'mine' : '' }, c));
+  }
+  for (const n of band.networks) {
+    if (!slots.includes(n.channel)) continue;
+    const half = five ? slot / 2 : 2 * slot;
+    const high = floor - (has(n.strength) ? n.strength : 0.5) * (floor - top);
+    const c = x(n.channel);
+    chart.append(svg('path', { d: `M ${c - half} ${floor} L ${c - half * 0.6} ${high} L ${c + half * 0.6} ${high} L ${c + half} ${floor}`, class: n.yours ? 'ap mine' : 'ap' }));
+  }
+  return chart;
+}
+
+function drawChannels(s) {
+  $('channels-note').textContent = !s.wifi ? 'Reading...' : s.wifi.nearby_note || s.wifi.note || '';
+  const now = JSON.stringify([s.channels, s.network && s.network.gateway, $('bands').clientWidth]);
+  if (now === bandsDrawn) return;
+  bandsDrawn = now;
+  $('bands').replaceChildren(...(s.channels.length ? s.channels.map(band => el('div', {},
+    el('h3', { textContent: band.name + (band.yours ? `, you are on channel ${band.yours}` : '') }),
+    bandChart(band),
+    el('p', {}, el('b', { textContent: band.suggestion ? `Try channel ${band.suggestion}. ` : 'No change suggested. ' }), band.reason),
+    band.suggestion && s.network ? el('p', { className: 'plain', textContent: `Change it in your router, usually at http://${s.network.gateway}. Try it for a day; neighbours move too.` }) : '',
+    el('div', { className: 'wide', tabIndex: 0 }, el('table', {},
+      el('thead', {}, el('tr', {}, ...['Network', 'Channel', 'Signal', 'Width', 'Busy'].map(t => el('th', { textContent: t })))),
+      el('tbody', {}, ...band.networks.map(n => el('tr', {},
+        el('td', { textContent: (n.name || 'name hidden') + (n.yours ? ' (yours)' : '') }),
+        el('td', { textContent: n.channel }),
+        el('td', { textContent: n.signal || 'not given' }),
+        el('td', { textContent: has(n.width_mhz) ? n.width_mhz + ' MHz' : 'not given' }),
+        el('td', { textContent: has(n.busy_pct) ? n.busy_pct + ' %' : 'not given' }),
+      ))),
+    )),
+  )) : [el('p', { textContent: 'No list of nearby networks was read (no Wi-Fi, or the system did not say).' })]));
+}
 
 // ---- the list and the details ----
 
@@ -654,6 +812,8 @@ function draw() {
   $('where').textContent = !n ? '' : s.swept_at === null ? 'Looking around...' : `${here} here on ${n.address}/${n.prefix}${n.swept > n.prefix ? `, only a /${n.swept} of it searched` : ''}`;
   drawDiagnosis(s);
   drawPrivacy(s);
+  drawChannels(s);
+  if (!historyAsked || Date.now() - historyAsked > 60000) loadHistory();
   drawChart(s);
   drawGauge('router', s.router, s.now);
   drawGauge('internet', s.internet, s.now);

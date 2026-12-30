@@ -773,7 +773,7 @@ fn lookups(g: &Gathered, o: &mut Out) {
             "rewrite",
             Confidence::Medium,
             "Names that do not exist still get an answer".into(),
-            format!("A random made-up name was answered with {answers} address(es)."),
+            format!("Addresses given for a random made-up name: {answers}."),
             "Providers do this to show their own pages; some filters do too.",
             "Choose another DNS server, or turn on encrypted DNS.",
         ),
@@ -854,7 +854,7 @@ fn router(g: &Gathered, o: &mut Out) {
                 "upnp",
                 Confidence::Medium,
                 "Ports are open from the internet into your network".into(),
-                format!("The router lists {} UPnP port mapping(s).", m.len()),
+                format!("UPnP port mappings on the router's list: {}.", m.len()),
                 "The router's own list. Programs open these without asking you.",
                 "Check each below. Turn UPnP off in the router if you do not need it.",
             );

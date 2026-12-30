@@ -320,3 +320,66 @@ One rate limit is shared by every run, so pressing Ping and Stop quickly cannot
 send faster than one a second. Each run has a number; the old thread sees that
 the number changed and ends (C++: like a generation counter checked before
 using shared state).
+
+## Stage 3: history
+
+### Worked example
+
+Every 60 s the program writes one line about the minute just gone. 30 pings
+went to the internet and one got no reply:
+
+    {"t":1767072000000,"i":{"s":30,"l":1,"m":24.0,"j":2.1},"d":11}
+
+To draw the last day it cuts 24 hours into 144 ten-minute buckets and adds up
+the lines in each. A bucket with no line is `null`, and the chart breaks its
+line there. Writing 0 instead would say "the delay was 0 ms", which is false.
+
+Loss is judged on the sum, not minute by minute. 4 lost of 270 pings is 1.5 %
+but stays "not sure". 4 of 300 is 1.3 % and is "over" TRAI's 1 %. A week has
+about 300,000 pings, so there the number means something.
+
+### Why this format
+
+- One JSON object a line: adding is one append, and a crash damages only the
+  last line, which is skipped on the next start.
+- 7 days, the longest chart. About 1.3 MB. A line cap (15,000) is the backstop
+  if the clock does something strange.
+- Deleting or trimming writes a new file and renames it over the old one.
+
+### Rust, coming from C++
+
+- `Option<Stat>` is `std::optional<Stat>`, but the compiler will not let you
+  read it without handling the empty case. That is what keeps gaps as gaps.
+- `#[derive(Serialize, Deserialize)]` writes the JSON code at compile time.
+  C++ has no built-in equal; you would use a macro or write it by hand.
+- `lines.retain(|l| ...)` is the erase-remove idiom in one call.
+
+### Check yourself
+
+1. Why is a minute with no pings left out instead of stored as 0 % loss?
+2. Why can the last line of the file be broken, and what happens to it?
+3. The router ignores ping but works. Why is that not recorded as 100 % loss?
+
+## Stage 3: Wi-Fi channels
+
+### Worked example
+
+In 2.4 GHz, channel centres are 5 MHz apart but a signal is 20 MHz wide. So
+channel 6 spills onto 4, 5, 7 and 8, and only 1, 6 and 11 stay clear of each
+other. We score a channel by adding, for each neighbour, how much it overlaps
+times how strong it is. On channel 6 with a neighbour also on 6 at 70 % and
+one on 4 at 60 %: 1.0 x 0.7 + 0.5 x 0.6 = 1.0. On channel 11: 0. Suggest 11.
+
+A move is suggested only if the new score is under 70 % of the old one, and the
+old one is above 0.3. Both numbers are our own choice, not a standard.
+
+In 5 GHz the 20 MHz channels do not overlap, but routers often use 80 MHz (four
+channels together), and netsh does not say the width. So the whole block of
+four counts as shared.
+
+### Check yourself
+
+1. Why is channel 3 a bad choice even if nobody is exactly on it?
+2. Why can the program not change the channel itself?
+3. The list shows only your own network. Is the air really empty?
+

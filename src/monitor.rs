@@ -40,6 +40,16 @@ pub fn start(app: Shared, want: Option<Ipv4Addr>) {
     spawn(Duration::from_secs(2), Box::new(health_once));
     spawn(Duration::from_secs(20), Box::new(dns_once));
     spawn(SWEEP_EVERY, Box::new(sweeper()));
+    let mut first = true;
+    spawn(
+        Duration::from_secs(60),
+        Box::new(move |a, _| {
+            // The first call is before anything has been measured.
+            if !std::mem::take(&mut first) {
+                lock(a).record(now());
+            }
+        }),
+    );
     spawn(
         Duration::from_secs(20),
         Box::new(|a, _| {

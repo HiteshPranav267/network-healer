@@ -15,9 +15,18 @@
   <p class="stamp"><span id="age">No news yet</span><span id="where"></span><span id="demo" hidden>Demonstration: every device here is made up</span></p>
 </header>
 
+<nav aria-label="Parts of this page">
+  <button type="button" data-go="chart-title">Map</button>
+  <button type="button" data-go="h-diagnosis">What is wrong</button>
+  <button type="button" data-go="h-privacy">Privacy</button>
+  <button type="button" data-go="h-history">History</button>
+  <button type="button" data-go="h-channels">Wi-Fi channels</button>
+  <button type="button" data-go="h-index">Devices</button>
+</nav>
+
 <main>
   <section class="sheet" aria-labelledby="chart-title">
-    <h2 id="chart-title" class="hidden">Map of the network</h2>
+    <h2 id="chart-title" tabindex="-1" class="hidden">Map of the network</h2>
     <div id="chart">
       <svg id="lines" aria-hidden="true"></svg>
       <div id="marks"></div>
@@ -31,7 +40,7 @@
   </section>
 
   <section class="diagnosis" aria-labelledby="h-diagnosis">
-    <h2 id="h-diagnosis">What is wrong</h2>
+    <h2 id="h-diagnosis" tabindex="-1">What is wrong</h2>
     <p id="verdict">Waiting for the first reading.</p>
     <ul id="findings"></ul>
 
@@ -59,7 +68,7 @@
   </section>
 
   <section class="privacy" aria-labelledby="h-privacy">
-    <h2 id="h-privacy">Privacy and exposure</h2>
+    <h2 id="h-privacy" tabindex="-1">Privacy and exposure</h2>
     <p>What talks to the internet from this laptop, what the network can reach, and who sees your lookups. It only reads: nothing is changed.</p>
     <p class="plain">The check sends: a name lookup for <code>whoami.akamai.net</code> and one made-up name to your own DNS server, an identity question to 1.1.1.1 and 9.9.9.9, and to your router a few connections and a read-only UPnP question.</p>
     <button type="button" id="privacy-run">Run the privacy check</button>
@@ -77,6 +86,39 @@
         <ul id="privacy-unchecked" class="plain"></ul>
       </details>
     </div>
+  </section>
+
+  <section class="history" aria-labelledby="h-history">
+    <h2 id="h-history" tabindex="-1">History</h2>
+    <div class="spans" role="group" aria-label="How far back">
+      <button type="button" data-span="hour" aria-pressed="true">Last hour</button>
+      <button type="button" data-span="day" aria-pressed="false">Last day</button>
+      <button type="button" data-span="week" aria-pressed="false">Last week</button>
+    </div>
+    <p id="history-message" role="status"></p>
+    <div id="history-result" hidden>
+      <h3>Internet</h3>
+      <p id="history-internet-words"></p>
+      <div id="history-internet"></div>
+      <h3>Router</h3>
+      <p id="history-router-words"></p>
+      <div id="history-router"></div>
+      <h3>Devices here</h3>
+      <div id="history-devices"></div>
+      <h3>Came and went</h3>
+      <ol id="history-events" class="events" tabindex="0"></ol>
+      <p class="plain">A break in a line means nothing was measured then (program closed, laptop asleep, or no connection). A magenta tick is loss over the limit (dashed where there were too few pings to be sure).</p>
+    </div>
+    <p id="history-where" class="plain"></p>
+    <button type="button" id="history-delete">Delete history</button>
+  </section>
+
+  <section class="channels" aria-labelledby="h-channels">
+    <h2 id="h-channels" tabindex="-1">Wi-Fi channels</h2>
+    <p>Who else is on the air. This program cannot change your router; that is done in the router's own settings, usually under Wireless, then Channel.</p>
+    <p class="plain">Windows lists only what it heard at its last scan, so there may be neighbours missing. "Busy" is the access point's own report of how much of the time its channel is in use.</p>
+    <p id="channels-note" class="plain"></p>
+    <div id="bands"></div>
   </section>
 
   <div class="notes">
@@ -104,7 +146,7 @@
   </div>
 
   <section class="index" id="index" tabindex="-1" aria-labelledby="h-index">
-    <h2 id="h-index">Everything on the chart</h2>
+    <h2 id="h-index" tabindex="-1">Everything on the chart</h2>
     <ul id="list"></ul>
     <form id="ping-typed">
       <label for="ping-address">Ping another address on a private network</label>

@@ -1,10 +1,12 @@
 mod audit;
+mod channels;
 mod demo;
 mod diagnose;
 mod dns;
 mod dnsfix;
 mod fixer;
 mod health;
+mod history;
 mod monitor;
 mod names;
 mod net;
@@ -33,6 +35,7 @@ Usage: network-healer [options]
   --port N          serve on this port (default: any free one)
   --address A.B.C.D use the network this local address is on
   --no-open         do not open the browser
+  --no-history      do not record measurements on this computer
   --get-makers      download IEEE's list of device makers, then stop
   --help            this text";
 
@@ -42,6 +45,7 @@ struct Options {
     port: u16,
     address: Option<Ipv4Addr>,
     no_open: bool,
+    no_history: bool,
     get_makers: bool,
     help: bool,
 }
@@ -57,12 +61,21 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--port" => o.port = value()?.parse().map_err(|_| "--port needs a number")?,
             "--address" => o.address = Some(value()?.parse().map_err(|_| "--address needs an IPv4 address")?),
             "--no-open" => o.no_open = true,
+            "--no-history" => o.no_history = true,
             "--get-makers" => o.get_makers = true,
             "--help" | "-h" => o.help = true,
             _ => return Err(format!("unknown option {arg}")),
         }
     }
     Ok(o)
+}
+
+/// Beside the DNS undo record.
+fn history_file() -> Option<std::path::PathBuf> {
+    match dnsfix::Store::standard()? {
+        dnsfix::Store::File(undo) => Some(undo.with_file_name("history.jsonl")),
+        dnsfix::Store::Memory(_) => None,
+    }
 }
 
 fn main() -> ExitCode {
@@ -109,6 +122,10 @@ fn main() -> ExitCode {
         }
         None => {
             state::lock(&app).makers = Arc::new(oui::Makers::load());
+            state::lock(&app).history = match history_file() {
+                Some(path) if !o.no_history => history::History::open(path, state::now()),
+                path => history::History::off(path),
+            };
             monitor::start(app.clone(), o.address);
             fixer::Fixer::real(o.address, key)
         }

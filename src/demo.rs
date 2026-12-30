@@ -4,6 +4,7 @@
 
 use crate::dnsfix::{Cmd, Os, Runner, Store};
 use crate::fixer::Fixer;
+use crate::history::{History, Line, Stat};
 use crate::oui::Makers;
 use crate::parse::{Link, Reach};
 use crate::privacy::{Browser, Firewall, Gathered, Identity, Mapping, Proc, Resolvers, Router, Rule, Socket};
@@ -285,7 +286,7 @@ fn wifi() -> Wifi {
             ..radio("Demo Home", 149, "74%")
         }),
         nearby: vec![
-            radio("Demo Home", 149, "74%"),
+            Radio { busy_pct: Some(16), ..radio("Demo Home", 149, "74%") },
             radio("Demo Home", 6, "81%"),
             radio("Flat 4B", 6, "43%"),
             radio("Corner Cafe", 1, "22%"),
@@ -296,10 +297,56 @@ fn wifi() -> Wifi {
     }
 }
 
+/// A made-up week: the laptop sleeps each night, the internet drops out for
+/// ten minutes yesterday, and a visitor comes and goes.
+pub fn past(now: u64) -> History {
+    const MINUTE: u64 = 60_000;
+    let mut h = History::default();
+    for ago in (1..7 * 24 * 60).rev() {
+        let t = now - ago * MINUTE;
+        let asleep = (t / MINUTE + 330) % 1440 < 420; // about 1 to 8 at night, India
+        if asleep && ago > 180 {
+            continue;
+        }
+        let outage = (1500..1510).contains(&ago);
+        let busy = (t / MINUTE / 60).is_multiple_of(7);
+        let stat = |base: f64, salt: u64, lost: u32| Stat {
+            sent: 30,
+            lost,
+            median: (lost < 30).then(|| (base + wobble(ago, salt) * base * 0.3 * if busy { 3.0 } else { 1.0 }).round()),
+            jitter: (lost < 29).then(|| (1.0 + wobble(ago, salt + 1) * 4.0).round()),
+        };
+        let lost = if outage { 30 } else { u32::from(wobble(ago, 9) > 0.93) };
+        h.add(Line {
+            t,
+            r: Some(stat(2.0, 1, 0)),
+            i: Some(stat(22.0, 3, lost)),
+            d: Some(10 + (wobble(ago / 90, 5) * 3.0) as u32),
+            ..Line::default()
+        });
+        let event = |what: &str, ip: &str, name: &str| Line {
+            t,
+            what: Some(what.into()),
+            ip: Some(ip.into()),
+            name: Some(name.into()),
+            ..Line::default()
+        };
+        match ago {
+            2880 => h.add(event("New on the network", "192.168.1.42", "A visitor's phone")),
+            2700 => h.add(event("Gone", "192.168.1.42", "A visitor's phone")),
+            95 => h.add(event("Gone", "192.168.1.31", "Ravi's tablet")),
+            40 => h.add(event("Back again", "192.168.1.31", "Ravi's tablet")),
+            _ => {}
+        }
+    }
+    h
+}
+
 pub fn start(app: Shared, scene: Scene, chosen: Chosen) {
     {
         let mut a = lock(&app);
         a.demo = true;
+        a.history = past(now());
         a.makers = Arc::new(Makers::parse(MAKERS));
         a.network =
             Some(Network { address: "192.168.1.23".into(), prefix: 24, gateway: "192.168.1.1".into(), swept: 24 });

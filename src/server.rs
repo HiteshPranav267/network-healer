@@ -2,8 +2,9 @@
 //! stream of snapshots (server-sent events).
 
 use crate::fixer::Fixer;
+use crate::history;
 use crate::oui;
-use crate::state::{Shared, lock};
+use crate::state::{Shared, lock, now};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -177,6 +178,27 @@ fn handle(mut stream: TcpStream, app: Shared, port: u16, busy: Arc<AtomicBool>, 
         }
         .ok();
     }
+    // The history names devices and when they were here: key needed.
+    if request.method == "POST"
+        && let Some(what) = request.path.strip_prefix("/history/")
+    {
+        if !ours || fixer.key.is_empty() || request.key != fixer.key {
+            return respond(s, "403 Forbidden", "text/plain", "Open the address printed in the terminal.").ok();
+        }
+        return if let Some(span) = what.strip_prefix("show/").and_then(history::Span::named) {
+            let view = lock(&app).history.view(now(), span);
+            respond(s, "200 OK", "application/json", &serde_json::to_string(&view).unwrap_or_default())
+        } else if what == "delete" {
+            let done = lock(&app).history.delete();
+            match done {
+                Ok(()) => respond(s, "200 OK", "text/plain", "deleted"),
+                Err(why) => respond(s, "500 Internal Server Error", "text/plain", &why),
+            }
+        } else {
+            respond(s, "404 Not Found", "text/plain", "Not here.")
+        }
+        .ok();
+    }
     // The privacy view lists this computer's programs: same key to run or read.
     if request.method == "POST"
         && let Some(what) = request.path.strip_prefix("/privacy/")
@@ -292,6 +314,8 @@ mod tests {
             "/privacy/show",
             "/ping/start/192.168.1.11",
             "/ping/stop",
+            "/history/show/day",
+            "/history/delete",
         ] {
             assert!(send("POST", path, ours, "wrong").starts_with("HTTP/1.1 403"));
             assert!(send("POST", path, ours, "").starts_with("HTTP/1.1 403"));
@@ -307,6 +331,10 @@ mod tests {
         assert!(send("POST", "/ping/start/192.168.1.11", ours, "s3cret").starts_with("HTTP/1.1 202"));
         assert!(send("POST", "/ping/stop", ours, "s3cret").starts_with("HTTP/1.1 202"));
         assert!(!lock(&app).ping.as_ref().unwrap().running);
+
+        assert!(send("POST", "/history/show/day", ours, "s3cret").contains("\"step_ms\":600000"));
+        assert!(send("POST", "/history/show/year", ours, "s3cret").starts_with("HTTP/1.1 404"));
+        assert!(send("POST", "/history/delete", ours, "s3cret").starts_with("HTTP/1.1 200"));
 
         // The privacy result is not in what anyone can read without the key.
         assert!(send("POST", "/privacy/run", ours, "s3cret").starts_with("HTTP/1.1 202"));

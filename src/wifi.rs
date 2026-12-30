@@ -20,6 +20,11 @@ pub struct Radio {
     /// As the system words it, e.g. "WPA2-Personal" and "CCMP".
     pub security: Option<String>,
     pub cipher: Option<String>,
+    /// Channel width, where the system says (macOS only).
+    pub width_mhz: Option<u32>,
+    /// How much of the time the access point hears the channel in use, as it
+    /// reports itself (802.11 BSS Load, shown by Windows).
+    pub busy_pct: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -53,6 +58,10 @@ fn netsh_field(r: &mut Radio, key: &str, value: &str) {
         "Band" => r.band = text(),
         "Channel" => r.channel = value.parse().ok(),
         "Signal" => r.signal = text(),
+        // "43 (16 %)": the raw value out of 255, then the percentage.
+        "Channel Utilization" => {
+            r.busy_pct = value.split_once('(').and_then(|(_, p)| p.split('%').next()?.trim().parse().ok())
+        }
         "Radio type" => r.standard = text(),
         "Authentication" => r.security = text(),
         "Cipher" => r.cipher = text(),
@@ -257,6 +266,7 @@ pub fn airport(text: &str) -> (Option<Radio>, Vec<Radio>) {
         } else if let (Some((_, r)), Some((key, value))) = (current.as_mut(), key_value(t)) {
             match key {
                 "Channel" => {
+                    r.width_mhz = value.split_once(',').and_then(|(_, w)| w.trim().strip_suffix("MHz)")?.parse().ok());
                     r.channel = value.split_whitespace().next().and_then(|c| c.parse().ok());
                     r.band = value
                         .split_once('(')
@@ -305,6 +315,13 @@ There is 1 interface on the system:
     Transmit rate (Mbps)   : 650
     Signal                 : 77%
 ";
+
+    #[test]
+    fn the_access_points_own_load_report() {
+        let text = "SSID 1 : Demo\n    BSSID 1 : x\n         Channel : 6\n         Bss Load:\n             Channel Utilization:        43 (16 %)\n    BSSID 2 : y\n         Channel : 1\n";
+        let busy: Vec<Option<u32>> = netsh_nearby(text).iter().map(|r| r.busy_pct).collect();
+        assert_eq!(busy, [Some(16), None]);
+    }
 
     #[test]
     fn netsh() {
@@ -358,6 +375,7 @@ There is 1 interface on the system:
         let (link, nearby) = airport(text);
         let link = link.unwrap();
         assert_eq!((link.channel, link.signal.as_deref()), (Some(149), Some("-52 dBm")));
+        assert_eq!(link.width_mhz, Some(80));
         assert_eq!((nearby.len(), nearby[0].ssid.clone(), nearby[0].channel), (1, None, Some(6)));
     }
 }

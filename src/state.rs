@@ -1,9 +1,11 @@
 //! Everything the page is told, in one struct. It is sent whole every time, so
 //! the page can never mix an old part with a new one.
 
+use crate::channels;
 use crate::diagnose::{self, DnsFact, Facts, Report};
 use crate::fixer;
 use crate::health::{Health, State, Window};
+use crate::history::{self, History};
 use crate::oui::Makers;
 use crate::pinger;
 use crate::privacy;
@@ -51,6 +53,11 @@ pub struct Privacy {
 
 #[derive(Default)]
 pub struct App {
+    pub history: History,
+    /// The newest event already written to the history.
+    recorded: u64,
+    /// The newest ping sample already in the history.
+    sampled: u64,
     /// The device the user is pinging, or last pinged.
     pub ping: Option<pinger::Session>,
     pub privacy: Privacy,
@@ -104,6 +111,7 @@ struct Snapshot<'a> {
     diagnosis: Report,
     fix: &'a fixer::View,
     ping: Option<pinger::View<'a>>,
+    channels: Vec<channels::Band>,
     privacy_at: Option<u64>,
     privacy_progress: &'a Option<String>,
 }
@@ -146,6 +154,52 @@ impl App {
             log.push_back(l.ms);
         }
         self.dns = round;
+    }
+
+    /// Write down the last minute: what was measured, and who came or went.
+    pub fn record(&mut self, at: u64) {
+        // A little over a minute, for a late timer, and never a sample twice.
+        let since = self.sampled.max(at.saturating_sub(65_000));
+        let minute = |w: &Window, works: bool| {
+            let health = w.health("", &crate::health::ROUTER, works);
+            let samples: Vec<Option<f64>> = health.samples.iter().filter(|s| s.0 > since).map(|s| s.1).collect();
+            history::stat(&samples, works)
+        };
+        // Without a connection the windows are old, and nothing is measured.
+        if self.problem.is_none() {
+            let newest = |w: &Window| w.health("", &crate::health::ROUTER, true).samples.last().map_or(0, |s| s.0);
+            let sampled = newest(&self.router).max(newest(&self.internet)).max(self.sampled);
+            let router = minute(&self.router, self.router_works);
+            let internet = minute(&self.internet, self.internet_works);
+            let here = self.swept_at.map(|_| {
+                self.tracker.devices.values().filter(|d| d.status == crate::track::Status::Here).count() as u32
+            });
+            if router.is_some() || internet.is_some() || here.is_some() {
+                self.history.add(history::Line { t: at, r: router, i: internet, d: here, ..Default::default() });
+            }
+            self.sampled = sampled;
+        }
+        let new: Vec<history::Line> = self
+            .tracker
+            .events
+            .iter()
+            .rev()
+            .filter(|e| e.at > self.recorded)
+            .map(|e| {
+                let device = e.id.as_ref().and_then(|id| self.tracker.devices.get(id));
+                history::Line {
+                    t: e.at,
+                    what: Some(e.what.map_or_else(|| e.text.clone(), String::from)),
+                    ip: device.map(|d| d.ip.to_string()),
+                    name: device.and_then(|d| d.name.clone()),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        for line in new {
+            self.recorded = self.recorded.max(line.t);
+            self.history.add(line);
+        }
     }
 
     pub fn forget_dns(&mut self) {
@@ -208,6 +262,7 @@ impl App {
             diagnosis,
             fix: &self.fix,
             ping: self.ping.as_ref().map(pinger::Session::view),
+            channels: self.wifi.as_ref().map(channels::view).unwrap_or_default(),
             privacy_at: self.privacy.at,
             privacy_progress: &self.privacy.progress,
         };
@@ -252,6 +307,28 @@ mod tests {
         assert_eq!(a.dns_facts()[0].tries, DNS_HISTORY);
         a.forget_dns();
         assert!(a.dns_facts().is_empty());
+    }
+
+    #[test]
+    fn a_minute_is_recorded_only_from_what_was_measured() {
+        let mut a = App::default();
+        a.record(100_000);
+        assert!(a.history.view(100_000, history::Span::Hour).internet_all.is_none());
+        a.router.push(95_000, Some(2.0));
+        a.router.push(10_000, Some(9.0)); // older than a minute
+        a.internet.push(95_000, None);
+        a.internet_works = true; // it ignores ping: not measured
+        a.tracker.note(99_000, None, "The network changed.".into());
+        a.record(100_000);
+        a.record(100_001);
+        let v = a.history.view(100_000, history::Span::Hour);
+        assert_eq!(v.router_all.unwrap().sent, 1);
+        assert!(v.internet_all.is_none());
+        assert_eq!(v.events.len(), 1, "an event is written once");
+        a.problem = Some("lost".into());
+        a.router.push(200_000, Some(2.0));
+        a.record(200_000);
+        assert_eq!(a.history.view(200_000, history::Span::Hour).router.iter().flatten().count(), 1);
     }
 
     #[test]
