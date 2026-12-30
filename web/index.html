@@ -106,6 +106,12 @@
   <section class="index" id="index" tabindex="-1" aria-labelledby="h-index">
     <h2 id="h-index">Everything on the chart</h2>
     <ul id="list"></ul>
+    <form id="ping-typed">
+      <label for="ping-address">Ping another address on a private network</label>
+      <input id="ping-address" inputmode="decimal" placeholder="192.168.1.20" maxlength="15" autocomplete="off">
+      <button>Ping</button>
+      <p id="ping-refused" role="status"></p>
+    </form>
     <div id="makers" hidden>
       <p id="makers-text"></p>
       <button type="button" id="get-makers">Download the list from IEEE</button>
@@ -115,6 +121,19 @@
 
 <dialog id="detail" aria-labelledby="d-name">
   <h2 id="d-name"></h2>
+  <div class="pinging">
+    <div class="actions">
+      <button type="button" id="ping-start">Ping</button>
+      <button type="button" id="ping-stop" disabled>Stop</button>
+    </div>
+    <p class="plain">One ping a second. It stops by itself after 60, when you close this, or when you pick another device.</p>
+    <p id="ping-message" role="status"></p>
+    <div id="ping-result" hidden>
+      <dl id="ping-figures" class="figures"></dl>
+      <div id="ping-chart"></div>
+      <ol id="ping-replies" aria-label="Replies, newest first" tabindex="0"></ol>
+    </div>
+  </div>
   <dl id="d-facts"></dl>
   <form method="dialog"><button>Close</button></form>
 </dialog>

@@ -122,6 +122,18 @@ fieldset { border: 1px solid var(--ink); margin: .6rem 0; padding: .4rem .7rem .
 #choices small { display: block; color: var(--faint); }
 #privacy-run { border: 1px solid var(--ink); background: var(--paper); padding: .35rem .9rem; cursor: pointer; }
 .wide { overflow-x: auto; }
+#detail { width: min(30rem, calc(100vw - 1rem)); max-height: calc(100vh - 2rem); }
+.pinging { border-bottom: 1px solid var(--rule); padding-bottom: .5rem; }
+.pinging .actions { justify-content: flex-start; margin-top: 0; }
+#ping-message:empty { display: none; }
+#ping-replies { max-height: 5.5rem; overflow: auto; columns: 3 6rem; font-size: .85rem; }
+#ping-replies .bad { color: var(--warn); font-weight: bold; }
+#ping-typed { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .8rem; font-size: .9rem; }
+#ping-typed label { flex-basis: 100%; }
+#ping-typed input { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--ink); padding: .3rem .5rem; width: 11rem; max-width: 100%; }
+#ping-typed button { border: 1px solid var(--ink); background: var(--paper); padding: .35rem .9rem; cursor: pointer; }
+#ping-refused { flex-basis: 100%; margin: 0; color: var(--warn); }
+#ping-refused:empty { display: none; }
 .wide th { font-variant: small-caps; border-bottom: 1px solid var(--ink); }
 .wide th, .wide td { overflow-wrap: break-word; min-width: 4rem; text-align: left; }
 .privacy h3 { font-size: 1rem; margin: .9rem 0 .2rem; }

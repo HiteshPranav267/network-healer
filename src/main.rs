@@ -11,6 +11,7 @@ mod net;
 mod oui;
 mod parse;
 mod ping;
+mod pinger;
 mod platform;
 mod privacy;
 mod server;

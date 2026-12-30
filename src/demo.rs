@@ -71,6 +71,18 @@ pub fn fixer(chosen: Chosen, key: String) -> Fixer {
             thread::sleep(Duration::from_millis(800));
             exposure()
         }))
+        .with_probe(Box::new(demo_ping))
+}
+
+/// Made-up replies: a device's usual delay with a wobble. The phone at .12
+/// loses every third ping; .13 and anything unknown never answer.
+fn demo_ping(target: Ipv4Addr, n: usize) -> Option<f64> {
+    let [a, b, c, last] = target.octets();
+    let member = HOUSE.iter().find(|m| m.0 == last && (a, b, c) == (192, 168, 1))?;
+    if last == 12 && n % 3 == 2 {
+        return None;
+    }
+    member.3.map(|d| d * (0.8 + wobble(n as u64, last.into()) * 0.5))
 }
 
 /// A made-up laptop for the privacy view. Every program, rule and address here

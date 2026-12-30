@@ -75,6 +75,7 @@ fn watch_once(app: &Shared, link: &Current, want: Option<Ipv4Addr>) {
     a.self_assigned = None;
     if changed {
         a.tracker = Tracker::default();
+        a.ping = None;
         a.router.clear();
         a.internet.clear();
         a.forget_dns();

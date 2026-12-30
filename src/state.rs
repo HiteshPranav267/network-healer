@@ -5,6 +5,7 @@ use crate::diagnose::{self, DnsFact, Facts, Report};
 use crate::fixer;
 use crate::health::{Health, State, Window};
 use crate::oui::Makers;
+use crate::pinger;
 use crate::privacy;
 use crate::track::{Device, Event, Tracker};
 use crate::wifi::Wifi;
@@ -50,6 +51,8 @@ pub struct Privacy {
 
 #[derive(Default)]
 pub struct App {
+    /// The device the user is pinging, or last pinged.
+    pub ping: Option<pinger::Session>,
     pub privacy: Privacy,
     pub demo: bool,
     pub network: Option<Network>,
@@ -100,6 +103,7 @@ struct Snapshot<'a> {
     swept_at: Option<u64>,
     diagnosis: Report,
     fix: &'a fixer::View,
+    ping: Option<pinger::View<'a>>,
     privacy_at: Option<u64>,
     privacy_progress: &'a Option<String>,
 }
@@ -203,6 +207,7 @@ impl App {
             swept_at: self.swept_at,
             diagnosis,
             fix: &self.fix,
+            ping: self.ping.as_ref().map(pinger::Session::view),
             privacy_at: self.privacy.at,
             privacy_progress: &self.privacy.progress,
         };

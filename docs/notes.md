@@ -309,3 +309,14 @@ pings it says "Not sure yet", not "slow". From 300 pings it may say slow.
 2. You switch on encrypted DNS. What can your provider still see?
 3. Why does "the firewall rules could not be read" go under "not measured"
    instead of "no rule found"?
+
+## Stage 3: ping on demand
+
+Example: four pings give 4 ms, 6 ms, lost, 5 ms. Sent 4, lost 1, loss 25 %,
+lowest 4, median 5, highest 6, jitter (|6-4| + |5-6|) / 2 = 1.5 ms. The lost
+one is in no average: it is not 0 ms.
+
+One rate limit is shared by every run, so pressing Ping and Stop quickly cannot
+send faster than one a second. Each run has a number; the old thread sees that
+the number changed and ends (C++: like a generation counter checked before
+using shared state).

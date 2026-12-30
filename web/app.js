@@ -10,6 +10,7 @@ const STALE_AFTER = 6000;
 let picture = null;      // the last snapshot
 let heardAt = 0;         // when it arrived, by this browser's clock
 let open = null;         // id of the device in the dialog
+let target = null;       // the address the dialog pings
 const marks = new Map(); // id -> { button, tag }
 const rows = new Map();  // id -> button in the list
 
@@ -473,7 +474,9 @@ function drawList(s) {
 }
 
 function drawDetail() {
-  if (!open || !picture) return;
+  if (!picture || !$('detail').open) return;
+  drawPing();
+  if (!open) return;
   const d = picture.devices.find(d => d.id === open);
   if (!d) {
     $('d-facts').replaceChildren(el('dt', { textContent: 'Status' }), el('dd', { textContent: 'No longer on the chart.' }));
@@ -495,13 +498,132 @@ function drawDetail() {
   $('d-facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
 }
 
+// Open the panel for a device on the chart, or for a typed address.
+function pick(id, address) {
+  open = id;
+  target = address;
+  const ping = picture.ping;
+  if (ping && ping.running && ping.address !== address) stopPing();
+  $('ping-message').textContent = key ? '' : 'To ping, open the address printed in the terminal.';
+  if (!id) {
+    $('d-name').textContent = address;
+    $('d-facts').replaceChildren(el('dt', { textContent: 'On the chart' }), el('dd', { textContent: 'No' }));
+  }
+  drawPing(); // before opening, so the focus can land on an enabled button
+  $('detail').showModal();
+  drawDetail();
+  $('ping-start').focus();
+}
+
 document.addEventListener('click', e => {
   const button = e.target.closest('button[data-id]');
   if (!button) return;
-  open = button.dataset.id;
-  drawDetail();
-  $('detail').showModal();
+  const d = picture.devices.find(d => d.id === button.dataset.id);
+  if (d) pick(d.id, d.ip);
 });
+
+// ---- ping on demand ----
+
+function stopPing() {
+  if (!key) return;
+  if (picture.ping) picture.ping.running = false; // ahead of the next message
+  post('/ping/stop').catch(() => {});
+}
+
+$('ping-start').addEventListener('click', () => {
+  $('ping-message').textContent = 'Starting...';
+  post('/ping/start/' + encodeURIComponent(target))
+    .then(() => { $('ping-stop').disabled = false; $('ping-stop').focus(); })
+    .catch(e => { $('ping-message').textContent = e.message; });
+});
+$('ping-stop').addEventListener('click', () => {
+  stopPing();
+  drawPing();
+  $('ping-start').focus();
+});
+$('detail').addEventListener('close', () => {
+  if (picture.ping && picture.ping.running) stopPing();
+});
+
+// A typed address is checked by the program, which starts the first ping.
+$('ping-typed').addEventListener('submit', e => {
+  e.preventDefault();
+  const address = $('ping-address').value.trim();
+  if (!key) return void ($('ping-refused').textContent = 'To ping, open the address printed in the terminal.');
+  post('/ping/start/' + encodeURIComponent(address)).then(() => {
+    $('ping-refused').textContent = '';
+    const d = picture.devices.find(d => d.ip === address);
+    picture.ping = null; // the next message brings the new run
+    pick(d ? d.id : null, address);
+  }).catch(e => { $('ping-refused').textContent = e.message; });
+});
+
+// Sixty slots, so the chart fills from the left. A lost ping is a magenta tick.
+function pingChart(samples, limit) {
+  const W = 300, H = 66, left = 40, right = 296, top = 8, floor = 58;
+  const replies = samples.filter(has);
+  const peak = Math.max(0, ...replies);
+  const scale = [5, 10, 20, 50, 100, 200, 500, 1000, 2000].find(v => v >= peak) || Math.ceil(peak);
+  const x = i => left + (i + 0.5) / limit * (right - left);
+  const y = v => floor - v / scale * (floor - top);
+  const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'trace', role: 'img' });
+  chart.setAttribute('aria-label', `${replies.length} replies and ${samples.length - replies.length} lost`);
+  chart.append(
+    svg('line', { x1: left, y1: floor, x2: right, y2: floor, class: 'axis' }),
+    svg('line', { x1: left, y1: top, x2: right, y2: top, class: 'axis', 'stroke-dasharray': '2 4' }),
+    svg('text', { x: left - 4, y: top + 3, 'text-anchor': 'end' }, scale + ' ms'),
+    svg('text', { x: left - 4, y: floor + 3, 'text-anchor': 'end' }, '0'),
+  );
+  let path = '', joined = false;
+  samples.forEach((v, i) => {
+    if (!has(v)) {
+      chart.append(svg('line', { x1: x(i), y1: floor, x2: x(i), y2: top + 18, class: 'lost' }));
+      joined = false;
+      return;
+    }
+    path += `${joined ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
+    chart.append(svg('circle', { cx: x(i), cy: y(v), r: 1.6 }));
+    joined = true;
+  });
+  chart.append(svg('path', { d: path, class: 'line' }));
+  return chart;
+}
+
+// What silence means, with what else is known about the device.
+function silence() {
+  const d = picture.devices.find(d => d.ip === target);
+  const seen = d && has(d.last_seen) ? ` The scan last confirmed it was on your network ${ago(d.last_seen, picture.now)}.` : '';
+  return 'No reply: the device may block ping or be asleep.' + seen;
+}
+
+function drawPing() {
+  const p = picture.ping && picture.ping.address === target ? picture.ping : null;
+  $('ping-start').disabled = !key || (p !== null && p.running);
+  $('ping-stop').disabled = !key || p === null || !p.running;
+  $('ping-result').hidden = !p || !p.sent;
+  if (!p) {
+    if (key && $('ping-message').textContent !== 'Starting...') $('ping-message').textContent = '';
+    return;
+  }
+  const last = p.sent ? p.samples[p.sent - 1] : undefined;
+  const state = p.running ? '' : p.sent >= p.limit ? `Finished: ${p.limit} pings sent. ` : 'Stopped. ';
+  const text = !p.sent ? (p.running ? 'Waiting for the first reply...' : state) : state + (last === null ? silence() : '');
+  if ($('ping-message').textContent !== text) $('ping-message').textContent = text;
+  const share = has(p.loss_pct) ? Math.round(p.loss_pct) + ' %' : '';
+  $('ping-figures').replaceChildren(
+    figure('sent / lost', p.sent, `${p.sent} / ${p.lost}`),
+    figure('loss', p.loss_pct, share),
+    figure('jitter', p.jitter_ms, ms(p.jitter_ms)),
+    figure('lowest', p.min_ms, ms(p.min_ms)),
+    figure('median', p.median_ms, ms(p.median_ms)),
+    figure('highest', p.max_ms, ms(p.max_ms)),
+  );
+  $('ping-chart').replaceChildren(pingChart(p.samples, p.limit));
+  const top = $('ping-replies').scrollTop;
+  $('ping-replies').replaceChildren(...p.samples.map((v, i) =>
+    el('li', { className: has(v) ? '' : 'bad', textContent: `${i + 1}: ${has(v) ? ms(v) : 'lost'}` })).reverse());
+  $('ping-replies').scrollTop = top;
+}
 
 // Arrow keys step through the marks in chart order.
 $('marks').addEventListener('keydown', e => {

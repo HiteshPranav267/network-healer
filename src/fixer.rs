@@ -3,9 +3,10 @@
 
 use crate::dnsfix::{self, Adapter, CHOICES, Cmd, Os, Outcome, Plan, Runner, Store};
 use crate::parse::Link;
+use crate::pinger::{self, Pinger};
 use crate::privacy::{self, Gathered};
 use crate::state::{Shared, lock, now};
-use crate::{audit, dns, platform};
+use crate::{audit, dns, ping, platform};
 use serde::Serialize;
 use std::net::{Ipv4Addr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -90,6 +91,7 @@ pub struct Fixer {
     planned: Mutex<Option<(String, Adapter)>>,
     audit: Audit,
     auditing: AtomicBool,
+    pinger: Arc<Pinger>,
 }
 
 /// 128 bits from the standard library's randomly keyed hasher, which the OS
@@ -120,7 +122,20 @@ impl Fixer {
             planned: Mutex::new(None),
             audit: Box::new(|_| Gathered::default()),
             auditing: AtomicBool::new(false),
+            pinger: Arc::new(Pinger::new(Box::new(|_, _| None), Duration::from_secs(1))),
         }
+    }
+
+    pub fn with_probe(mut self, probe: pinger::Probe) -> Fixer {
+        self.pinger = Arc::new(Pinger::new(probe, Duration::from_secs(1)));
+        self
+    }
+
+    /// Ping one device the user picked or typed.
+    pub fn ping(&self, app: &Shared, target: &str) -> Result<(), &'static str> {
+        let link = lock(app).network.as_ref().and_then(|n| Some((n.address.parse().ok()?, n.prefix)));
+        self.pinger.start(app, pinger::allowed(target, link)?);
+        Ok(())
     }
 
     pub fn with_audit(mut self, audit: Audit) -> Fixer {
@@ -156,6 +171,7 @@ impl Fixer {
         });
         Fixer::new(os, Box::new(System(os)), store, Box::new(move || platform::link(want)), supported, key)
             .with_audit(Box::new(move |progress| audit::gather(platform::link(want), progress)))
+            .with_probe(Box::new(|target, _| ping::ping(target, Duration::from_millis(900))))
     }
 
     /// Put the fixed facts and any earlier change on the page.

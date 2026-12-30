@@ -157,6 +157,26 @@ fn handle(mut stream: TcpStream, app: Shared, port: u16, busy: Arc<AtomicBool>, 
         }
         return fix(s, &app, &fixer, what).ok();
     }
+    // Pinging on demand sends packets, so it needs the key too.
+    if request.method == "POST"
+        && let Some(what) = request.path.strip_prefix("/ping/")
+    {
+        if !ours || fixer.key.is_empty() || request.key != fixer.key {
+            return respond(s, "403 Forbidden", "text/plain", "Open the address printed in the terminal.").ok();
+        }
+        return if what == "stop" {
+            crate::pinger::Pinger::stop(&app);
+            respond(s, "202 Accepted", "text/plain", "stopped")
+        } else if let Some(target) = what.strip_prefix("start/") {
+            match fixer.ping(&app, target) {
+                Ok(()) => respond(s, "202 Accepted", "text/plain", "started"),
+                Err(why) => respond(s, "409 Conflict", "text/plain", why),
+            }
+        } else {
+            respond(s, "404 Not Found", "text/plain", "Not here.")
+        }
+        .ok();
+    }
     // The privacy view lists this computer's programs: same key to run or read.
     if request.method == "POST"
         && let Some(what) = request.path.strip_prefix("/privacy/")
@@ -264,7 +284,15 @@ mod tests {
             get(port, &request)
         };
         let ours = "http://127.0.0.1:PORT";
-        for path in ["/fix/plan/quad9", "/fix/apply/quad9", "/fix/undo", "/privacy/run", "/privacy/show"] {
+        for path in [
+            "/fix/plan/quad9",
+            "/fix/apply/quad9",
+            "/fix/undo",
+            "/privacy/run",
+            "/privacy/show",
+            "/ping/start/192.168.1.11",
+            "/ping/stop",
+        ] {
             assert!(send("POST", path, ours, "wrong").starts_with("HTTP/1.1 403"));
             assert!(send("POST", path, ours, "").starts_with("HTTP/1.1 403"));
             assert!(send("POST", path, "http://evil.example", "s3cret").starts_with("HTTP/1.1 403"));
@@ -273,6 +301,12 @@ mod tests {
         assert!(send("POST", "/fix/apply/quad9", ours, "s3cret").starts_with("HTTP/1.1 409"), "no plan yet");
         assert!(send("POST", "/fix/plan/quad9", ours, "s3cret").contains("9.9.9.9"));
         assert!(send("POST", "/fix/apply/quad9", ours, "s3cret").starts_with("HTTP/1.1 202"));
+
+        assert!(send("POST", "/ping/start/8.8.8.8", ours, "s3cret").contains("only private"));
+        assert!(lock(&app).ping.is_none());
+        assert!(send("POST", "/ping/start/192.168.1.11", ours, "s3cret").starts_with("HTTP/1.1 202"));
+        assert!(send("POST", "/ping/stop", ours, "s3cret").starts_with("HTTP/1.1 202"));
+        assert!(!lock(&app).ping.as_ref().unwrap().running);
 
         // The privacy result is not in what anyone can read without the key.
         assert!(send("POST", "/privacy/run", ours, "s3cret").starts_with("HTTP/1.1 202"));

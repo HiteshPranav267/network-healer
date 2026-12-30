@@ -43,6 +43,14 @@ page, or run `cargo run --release -- --get-makers`, to download it once (about
 
 ![The diagnosis in the demo: a dead DNS server, and the offer to use another](docs/diagnosis.png)
 
+## Ping one device
+
+Pick a device on the chart or in the list, or type a private address, and press
+**Ping**: one a second, live, with lost replies, lowest, median, highest and
+jitter. It stops after 60, when you close the panel or pick another device.
+Public addresses and whole-network (broadcast) addresses are refused. A device
+that stays silent may still be there.
+
 ## Privacy and exposure
 
 Press **Run the privacy check**. It shows which programs are connected to the
@@ -115,7 +123,7 @@ Nothing here is formally proved.
 
 | What | Windows 11 | Linux | macOS |
 |---|---|---|---|
-| Unit tests (`cargo test`, 74 on Windows, 72 elsewhere) | pass | pass (musl build, run in WSL) | not run |
+| Unit tests (`cargo test`, 78 on Windows, 76 elsewhere) | pass | pass (musl build, run in WSL) | not run |
 | DNS change, for real | never run | never run, switched off | never run, switched off |
 | Real network: discovery, health, DNS | run on a home Wi-Fi | run in WSL's virtual network only | never run |
 | Wi-Fi details | run, English Windows | parser tests only | parser tests only |
