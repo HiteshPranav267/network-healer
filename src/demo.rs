@@ -107,7 +107,7 @@ fn health_tick(app: &Shared, scene: Scene, tick: u64, at: u64) {
     a.router.push(at, Some(1.8 + wobble(tick, 1) * 1.5));
     let internet = match scene {
         Scene::Outage => None,
-        Scene::Home | Scene::DeadDns => (tick % 97 != 13).then(|| 21.0 + wobble(tick, 2) * 9.0),
+        Scene::Home | Scene::DeadDns => (tick % 211 != 13).then(|| 21.0 + wobble(tick, 2) * 9.0),
     };
     a.internet.push(at, internet);
 }

@@ -4,11 +4,16 @@ use serde::Serialize;
 use std::collections::VecDeque;
 
 pub const WINDOW: usize = 60;
+/// Loss alone is also counted over this many pings (20 minutes), because a
+/// share as small as 1 % cannot be seen in 60.
+pub const LOSS_WINDOW: usize = 600;
 
 /// Each sample is a round trip in ms, or None for a ping with no reply.
 #[derive(Default, Clone)]
 pub struct Window {
     samples: VecDeque<(u64, Option<f64>)>,
+    /// Whether each of the last `LOSS_WINDOW` pings was lost.
+    tally: VecDeque<bool>,
     /// A reply was seen at some time, even if it has left the window.
     pub ever_answered: bool,
 }
@@ -50,6 +55,9 @@ pub struct Health {
     pub loss_pct: Option<f64>,
     pub jitter_ms: Option<f64>,
     pub sent: usize,
+    /// Pings in the longer count used for loss, and how many got no reply.
+    pub tally_sent: usize,
+    pub tally_lost: usize,
     /// (unix ms, round trip or null), oldest first.
     pub samples: Vec<(u64, Option<f64>)>,
 }
@@ -78,6 +86,10 @@ impl Window {
         }
         self.ever_answered |= ms.is_some();
         self.samples.push_back((at, ms));
+        if self.tally.len() == LOSS_WINDOW {
+            self.tally.pop_front();
+        }
+        self.tally.push_back(ms.is_none());
     }
 
     pub fn clear(&mut self) {
@@ -133,7 +145,17 @@ impl Window {
         } else {
             (State::Unknown, format!("Still measuring {what}."))
         };
-        Health { state, words, median_ms, loss_pct, jitter_ms, sent, samples: self.samples.iter().copied().collect() }
+        Health {
+            state,
+            words,
+            median_ms,
+            loss_pct,
+            jitter_ms,
+            sent,
+            tally_sent: self.tally.len(),
+            tally_lost: self.tally.iter().filter(|&&lost| lost).count(),
+            samples: self.samples.iter().copied().collect(),
+        }
     }
 }
 
@@ -175,6 +197,19 @@ mod tests {
         assert_eq!(window(&v).health("x", &ROUTER, false).state, State::Down);
         assert_eq!(window(&v).health("x", &ROUTER, true).state, State::Silent);
         assert_eq!(window(&[None; 2]).health("x", &ROUTER, false).state, State::Unknown);
+    }
+
+    #[test]
+    fn loss_is_counted_longer_than_the_chart() {
+        let mut w = window(&[None; 3]);
+        (0..WINDOW).for_each(|i| w.push(i as u64, Some(1.0)));
+        let h = w.health("x", &ROUTER, false);
+        assert_eq!((h.sent, h.loss_pct, h.tally_sent, h.tally_lost), (WINDOW, Some(0.0), WINDOW + 3, 3));
+        (0..LOSS_WINDOW).for_each(|i| w.push(i as u64, Some(1.0)));
+        let h = w.health("x", &ROUTER, false);
+        assert_eq!((h.tally_sent, h.tally_lost), (LOSS_WINDOW, 0));
+        w.clear();
+        assert_eq!(w.health("x", &ROUTER, false).tally_sent, 0);
     }
 
     #[test]

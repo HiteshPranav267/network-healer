@@ -27,6 +27,10 @@ pub const TRAI_LATENCY_ONE_WAY_MS: f64 = 50.0;
 pub const TRAI_LOSS_PCT: f64 = 1.0;
 pub const TRAI_JITTER_MS: f64 = 40.0;
 
+/// With fewer pings than this, loss over the limit is only "low" confidence:
+/// 1 % of 300 is just 3 packets. Our own choice; TRAI asks for 1000.
+pub const LOSS_SAMPLE: usize = 300;
+
 /// Below these the Wi-Fi signal is called weak. Our own heuristic.
 pub const WEAK_SIGNAL_PCT: f64 = 40.0;
 pub const WEAK_SIGNAL_DBM: f64 = -70.0;
@@ -274,20 +278,7 @@ fn internet(f: &Facts, b: &mut Builder) {
     };
     let advice = "Fix any problem with your router first. Then test with a cable, note the times, and complain to your provider. TRAI's figures are for wired home broadband, not mobile data.";
 
-    match h.loss_pct {
-        Some(v) if v > TRAI_LOSS_PCT && lost(h) >= 2 => b.find(
-            "internet-loss",
-            judged(if lost(h) >= 4 { Confidence::Medium } else { Confidence::Low }),
-            "Packets are being lost on the way to the internet",
-            format!("{} of {} pings lost ({v:.1} %); TRAI's limit is {TRAI_LOSS_PCT} %.", lost(h), h.sent),
-            why,
-            advice,
-        ),
-        Some(v) if v <= TRAI_LOSS_PCT => {
-            b.ok(format!("Internet: {v:.1} % loss in {} pings (TRAI limit {TRAI_LOSS_PCT} %).", h.sent))
-        }
-        _ => b.unchecked("Internet loss: one lost ping is not yet a pattern."),
-    }
+    internet_loss(h, home, why, advice, b);
     match h.median_ms {
         Some(v) if v > 2.0 * TRAI_LATENCY_ONE_WAY_MS => b.find(
             "internet-slow",
@@ -323,6 +314,30 @@ fn internet(f: &Facts, b: &mut Builder) {
         Some(v) => b.ok(format!("Internet: jitter {} (TRAI limit {}).", ms(v), ms(TRAI_JITTER_MS))),
         None => b.unchecked("Internet jitter: not measured."),
     }
+}
+
+/// Loss is judged on the longer count, not on the two minutes of the chart.
+fn internet_loss(h: &Health, home: bool, why: &str, advice: &str, b: &mut Builder) {
+    let (sent, gone) = (h.tally_sent, h.tally_lost);
+    if sent == 0 {
+        return b.unchecked("Internet loss: not measured.");
+    }
+    let v = gone as f64 * 100.0 / sent as f64;
+    if v <= TRAI_LOSS_PCT {
+        return b.ok(format!("Internet: {v:.1} % loss in {sent} pings (TRAI limit {TRAI_LOSS_PCT} %)."));
+    }
+    if gone < 2 {
+        return b.unchecked("Internet loss: one lost ping is not yet a pattern.");
+    }
+    let small = sent < LOSS_SAMPLE;
+    let mut evidence = format!("{gone} of the last {sent} pings lost ({v:.1} %); TRAI's limit is {TRAI_LOSS_PCT} %.");
+    if small {
+        evidence += &format!(
+            " The sample is too small to be sure: under {LOSS_SAMPLE} pings, a few chance losses are enough to pass 1 %."
+        );
+    }
+    let confidence = if home || small || gone < 4 { Confidence::Low } else { Confidence::Medium };
+    b.find("internet-loss", confidence, "Packets are being lost on the way to the internet", evidence, why, advice);
 }
 
 fn names(f: &Facts, b: &mut Builder) {
@@ -471,6 +486,8 @@ mod tests {
         Health {
             state,
             sent,
+            tally_sent: sent,
+            tally_lost: lost,
             median_ms: (lost < sent).then_some(median),
             jitter_ms: (lost + 1 < sent).then_some(jitter),
             loss_pct: (sent > 0).then(|| lost as f64 * 100.0 / sent as f64),
@@ -565,13 +582,55 @@ mod tests {
         let r = run(fine(), link(State::Slow, 60, 2, 20.0, 40.0), &[], None);
         assert_eq!(found(&r), [("internet-loss", Confidence::Low)]);
         assert!(r.ok.iter().any(|s| s.contains("jitter")), "40 ms is at the limit, not over it");
-        let r = run(fine(), link(State::Slow, 60, 6, 20.0, 41.0), &[], None);
+        let r = run(fine(), link(State::Slow, 300, 30, 20.0, 41.0), &[], None);
         assert_eq!(found(&r), [("internet-loss", Confidence::Medium), ("internet-jitter", Confidence::Medium)]);
         let one = run(fine(), link(State::Good, 60, 1, 20.0, 1.0), &[], None);
         assert!(one.findings.is_empty() && !one.ok.iter().any(|s| s.contains("% loss in")));
         // Trouble at home lowers what we claim about the provider.
-        let r = run(link(State::Slow, 60, 0, 45.0, 1.0), link(State::Slow, 60, 6, 20.0, 1.0), &[], None);
+        let r = run(link(State::Slow, 60, 0, 45.0, 1.0), link(State::Slow, 300, 30, 20.0, 1.0), &[], None);
         assert!(r.findings.iter().any(|f| f.id == "internet-loss" && f.confidence == Confidence::Low));
+    }
+
+    #[test]
+    fn a_small_sample_never_makes_loss_more_than_low() {
+        let of = |sent, lost| run(fine(), link(State::Good, sent, lost, 20.0, 1.0), &[], None);
+        let small = |r: &Report| r.findings[0].evidence.contains("too small");
+        for (sent, lost) in [(60, 2), (60, 30), (299, 3), (299, 4)] {
+            let r = of(sent, lost);
+            assert_eq!(found(&r), [("internet-loss", Confidence::Low)], "{lost} of {sent}");
+            assert!(small(&r));
+        }
+        let r = of(300, 4);
+        assert_eq!(found(&r), [("internet-loss", Confidence::Medium)]);
+        assert!(!small(&r));
+        // At or under 1 % is within the limit, whatever the sample.
+        for (sent, lost) in [(299, 1), (300, 3), (600, 6)] {
+            let r = of(sent, lost);
+            assert!(r.findings.is_empty() && r.ok.iter().any(|s| s.contains("% loss in")), "{lost} of {sent}");
+        }
+    }
+
+    #[test]
+    fn the_dns_change_is_offered_only_for_a_dns_fault() {
+        let good = dns(false, 5, 0, 0, Some(20.0));
+        let offered = |r: &Report| r.findings.iter().any(|f| f.dns_fix);
+        let healthy = dns(true, 5, 0, 0, Some(8.0));
+        let down = link(State::Down, 60, 60, 0.0, 0.0);
+        let poor = link(State::Slow, 300, 30, 300.0, 90.0);
+        let weak = Wifi { link: Some(Radio { signal: Some("10%".into()), ..Radio::default() }), ..Wifi::default() };
+        // Plenty wrong, none of it DNS.
+        for r in [
+            run(fine(), fine(), &[healthy.clone(), good.clone()], None),
+            run(fine(), down, &[healthy.clone(), good.clone()], Some(&weak)),
+            run(poor.clone(), poor, &[healthy, good.clone()], Some(&weak)),
+            run(fine(), fine(), &[dns(true, 5, 1, 1, Some(9.0)), good.clone()], None),
+            run(fine(), fine(), &[dns(true, 3, 3, 3, None), dns(false, 3, 3, 3, None)], None),
+        ] {
+            assert!(!offered(&r), "{:?}", r.findings);
+        }
+        for own in [dns(true, 5, 2, 2, None), dns(true, 8, 3, 0, Some(9.0)), dns(true, 5, 0, 0, Some(250.0))] {
+            assert!(offered(&run(fine(), fine(), &[own, good.clone()], None)));
+        }
     }
 
     #[test]

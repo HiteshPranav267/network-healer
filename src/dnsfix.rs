@@ -31,13 +31,13 @@ pub const CHOICES: [Choice; 3] = [
         id: "cloudflare",
         name: "Cloudflare",
         servers: [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(1, 0, 0, 1)],
-        note: "Plain lookups, nothing filtered. Cloudflare sees the names you look up.",
+        note: "Filters nothing, so it will not stop a malware site. Cloudflare sees the names you look up.",
     },
     Choice {
         id: "quad9",
         name: "Quad9",
         servers: [Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(149, 112, 112, 112)],
-        note: "Refuses to answer for known malware sites, so a wrong entry on its list blocks a good site.",
+        note: "Blocks known malware sites, but a wrong entry on its list can block a good one.",
     },
     Choice {
         id: "google",
