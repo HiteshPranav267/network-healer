@@ -1,325 +1,99 @@
 # Network Healer
 
-A self-healing network monitoring and recovery system built to run on a Raspberry Pi.
-
-Network Healer continuously monitors network health, detects failures, diagnoses problems, performs recovery actions, stores historical data, and provides a real-time web dashboard.
-
-## Features
-
-- Network latency monitoring
-- Packet loss monitoring
-- Jitter monitoring
-- DNS monitoring
-- Network health scoring
-- Automatic problem diagnosis
-- Automated recovery actions
-- Network device discovery
-- Device online/offline tracking
-- Incident logging
-- Recovery timeline
-- Historical network metrics
-- Real-time WebSocket updates
-- React dashboard
-- FastAPI backend
-- SQLite database
-- Remote access through Tailscale
-
-## Architecture
-
-```text
-Network
-   |
-   v
-Network Monitor
-   |
-   +---- Router latency
-   +---- Internet latency
-   +---- Packet loss
-   +---- Jitter
-   +---- DNS
-   +---- Device discovery
-   |
-   v
-Diagnosis
-   |
-   v
-Healing / Recovery
-   |
-   v
-SQLite Database
-   |
-   v
-FastAPI
-   |
-   +---- REST API
-   |
-   +---- WebSocket
-   |
-   v
-React Dashboard
-```
-
-## Project Structure
-
-```text
-network-healer/
-├── agent.py
-├── api.py
-├── database.py
-├── device_scanner.py
-├── diagnosis.py
-├── dns_monitor.py
-├── healing.py
-├── monitor.py
-├── monitor/
-├── .gitignore
-└── README.md
-```
-
-## Components
-
-### `agent.py`
-
-Main network monitoring and self-healing agent.
-
-It coordinates:
-
-- Network monitoring
-- DNS monitoring
-- Device discovery
-- Diagnosis
-- Recovery
-- Incident recording
-- Database updates
-
-### `monitor.py`
-
-Collects network metrics including:
-
-- Router latency
-- Internet latency
-- Packet loss
-- Jitter
-
-### `dns_monitor.py`
-
-Tests DNS providers and measures DNS resolution latency.
-
-### `device_scanner.py`
-
-Discovers devices connected to the local network and tracks their status.
-
-### `diagnosis.py`
-
-Analyzes collected metrics and determines possible network problems, severity, and confidence.
-
-### `healing.py`
-
-Contains recovery strategies for detected network problems.
-
-### `database.py`
-
-Handles SQLite persistence for:
-
-- Network metrics
-- Devices
-- Device addresses
-- Incidents
-- Recovery results
-
-### `api.py`
-
-FastAPI backend providing REST endpoints and WebSocket communication with the dashboard.
-
-## API Endpoints
-
-| Endpoint | Purpose |
-|---|---|
-| `/` | Dashboard |
-| `/health` | API health check |
-| `/status` | Current network status |
-| `/health-score` | Current health score |
-| `/metrics` | Historical network metrics |
-| `/devices` | Discovered devices |
-| `/incidents` | Incident history |
-| `/recovery-timeline` | Recovery history |
-| `/ws` | Real-time WebSocket updates |
-
-## Health Score
-
-The network health score combines:
-
-- Router latency
-- Internet latency
-- DNS latency
-- Router packet loss
-- Internet packet loss
-- Router jitter
-- Internet jitter
-
-The resulting score is classified as:
-
-```text
-90 - 100   Healthy
-70 - 89    Degraded
-40 - 69    Poor
-0  - 39    Critical
-```
-
-## Real-Time Dashboard
-
-The dashboard receives live updates through WebSockets.
-
-Example:
-
-```json
-{
-  "type": "network_update",
-  "metric": {},
-  "incident": {},
-  "devices": 15,
-  "health": {}
-}
-```
-
-This allows network metrics, incidents, device counts, and health status to update without manually refreshing the page.
-
-## Installation
-
-Clone the repository:
-
-```bash
-git clone https://github.com/HiteshPranav267/network-healer.git
-cd network-healer
-```
-
-Create a virtual environment:
-
-```bash
-python3 -m venv venv
-source venv/bin/activate
-```
-
-Install dependencies:
-
-```bash
-pip install fastapi uvicorn websockets dnspython
-```
-
-## Running the Backend
-
-Start FastAPI:
-
-```bash
-python -m uvicorn api:app --host 0.0.0.0 --port 8000
-```
-
-The API will run on:
-
-```text
-http://127.0.0.1:8000
-```
-
-## Running the Agent
-
-In another terminal:
-
-```bash
-source venv/bin/activate
-python agent.py
-```
-
-The agent continuously monitors the network and updates the database.
-
-## Raspberry Pi Deployment
-
-The system is designed to run continuously on a Raspberry Pi.
-
-```text
-              Raspberry Pi
-                   |
-        +----------+----------+
-        |          |          |
-        v          v          v
-      Agent     FastAPI    SQLite
-        |          |
-        |          v
-        |      Dashboard
-        |          |
-        +----------+
-                   |
-                   v
-               Tailscale
-                   |
-                   v
-             Remote Browser
-```
-
-Tailscale can be used to access the dashboard remotely without exposing the Raspberry Pi directly to the public internet.
-
-Example:
-
-```bash
-tailscale serve --bg 8000
-```
-
-## Database
-
-Runtime database files are intentionally excluded from Git.
-
-The SQLite database stores:
-
-- Network metrics
-- Connected devices
-- Device addresses
-- Incidents
-- Recovery actions
-- Recovery results
-
-## Security
-
-Before deploying this system outside a trusted private network:
-
-- Add authentication
-- Do not expose port `8000` directly to the public internet
-- Keep secrets out of source code
-- Keep runtime database files out of Git
-- Restrict remote access to trusted devices
-
-## Current Status
-
-- [x] Network monitoring
-- [x] Router monitoring
-- [x] Internet monitoring
-- [x] DNS monitoring
-- [x] Device discovery
-- [x] SQLite persistence
-- [x] Network health scoring
-- [x] Automatic diagnosis
-- [x] Recovery actions
-- [x] Incident logging
-- [x] Recovery timeline
-- [x] Historical metrics
-- [x] Metric time ranges
-- [x] FastAPI backend
-- [x] React dashboard
-- [x] WebSocket real-time updates
-- [x] Tailscale remote access
-
-## Future Improvements
-
-- Authentication
-- Configurable thresholds
-- Additional recovery strategies
-- Improved device identification
-- Alert notifications
-- Automated tests
-- CI/CD
-- Docker deployment
-- Long-term metric aggregation
-
----
-
-Network Healer
-
-**Monitor → Diagnose → Recover → Verify**
+![The demo network drawn as a chart: the router in the middle, devices on rings around it, the internet above](docs/screenshot.png)
+
+See your home network as a live chart, from your own laptop. One small program,
+no admin rights, nothing installed on the router, and the page is only reachable
+from the computer it runs on. (The picture is the built-in demo. Every device in
+it is made up.)
+
+## Run it
+
+You need [Rust](https://rustup.rs). There are no ready-made downloads yet.
+
+    cargo run --release                  # your own network
+    cargo run --release -- --demo        # a made-up household
+    cargo run --release -- --demo-outage # the same, with the internet down
+    cargo run --release -- --help
+
+It opens your browser. Press Ctrl+C in the terminal to stop it.
+
+Maker names come from IEEE's public list, which is not included here because
+IEEE's terms do not clearly allow redistributing it. Press the button on the
+page, or run `cargo run --release -- --get-makers`, to download it once (about
+4 MB, with your system's `curl`).
+
+## What it does
+
+- Finds your network and lists what is on it: ping sweep plus the system's
+  address table. Names come from mDNS, reverse DNS, NetBIOS and UPnP when a
+  device offers one.
+- Shows arrivals and departures as they happen.
+- Measures delay, jitter and loss to your router and to the internet
+  (1.1.1.1), and how fast DNS servers answer.
+- Shows your laptop's Wi-Fi band, channel, signal and rates, and the access
+  points your system can hear.
+
+It does not fix anything yet. Diagnosis, and a DNS change you approve and can
+undo, are the next stage.
+
+## What is sent where
+
+Pings and name questions go to devices on your own network. Pings and DNS
+questions (for `example.com`) go to 1.1.1.1, and DNS questions also to 8.8.8.8
+and 9.9.9.9. If 1.1.1.1 ignores a ping, one TCP connection to it on port 443 is
+tried. The maker list is fetched only when you ask. There is no telemetry and
+the page loads nothing from the internet.
+
+Only private address ranges are searched, at most 1022 addresses (a /22), with
+about 100 probes a second at the most. Run it on networks that are yours.
+
+## How the numbers are defined
+
+- **Delay** is the median round trip over the last 60 pings (two minutes).
+- **Jitter** is the average difference between one reply's delay and the next,
+  after [RFC 4689, 3.2.5](https://www.rfc-editor.org/rfc/rfc4689#section-3.2.5),
+  applied to round trips.
+- **Loss** is the share of pings with no reply.
+- "Slow" means a median above 20 ms to the router or 150 ms to the internet,
+  loss of 5 % or more, or jitter above 30 ms. These limits are my own choice,
+  not a standard.
+- Anything not measured says so. It is never shown as 0.
+
+## What is tested
+
+Nothing here is formally proved.
+
+| What | Windows 11 | Linux | macOS |
+|---|---|---|---|
+| Unit tests (`cargo test`, 33) | pass | pass (WSL, Ubuntu) | not run |
+| Real network: discovery, health, DNS | run on a home Wi-Fi | run in WSL's virtual network only | never run |
+| Wi-Fi details | run, English Windows | parser tests only | parser tests only |
+| Page | headless Edge, widths 320 to 1280 px, keyboard | not tried | not tried |
+| Compiles | yes | yes (musl) | yes (`cargo check`) |
+
+The readers for each system's command output are tested against made-up samples
+in that layout. A passing test shows the sample is read correctly, not that
+every version of every system prints it that way.
+
+## Known limits
+
+- IPv4 only.
+- On Windows, the Wi-Fi panel understands English output only. Windows may also
+  require location access for it; the page then says so.
+- The list of nearby access points is whatever the system last scanned.
+- A device that sleeps, or a phone saving power, can show as gone and come back.
+- Phones using a private MAC address have no maker, and may appear as a new
+  device if they change it.
+- A guest network or "AP isolation" hides devices from each other.
+- A VPN that takes over the default route with a private address would be
+  scanned instead of your home. Use `--address` to choose.
+- Maker lookup uses the 24-bit (MA-L) list only.
+- Anyone else logged in to the same computer can open the page.
+
+## What I learned
+
+Notes are in [docs/notes.md](docs/notes.md).
+
+The earlier version, a Python agent for a Raspberry Pi, is in the git history
+under the tag `pi-version`.

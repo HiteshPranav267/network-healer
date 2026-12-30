@@ -39,6 +39,20 @@ Received: 4, 6, 5, 12, 4. Steps: 2, 1, 7, 8. Jitter = 18 / 4 = **4.5 ms**.
 Loss = 1 of 6 = 16.7 %. With fewer than two replies jitter is "not measured",
 which is not the same as 0.
 
+### Here, not confirmed, gone
+A device is **here** if it answered a ping or the system has just confirmed its
+address. **Not confirmed** means only an old table entry says so. It is **gone**
+after two sweeps in a row without it, so one dropped packet raises no alarm.
+
+A trap met while building: the address table remembers a router for a while
+after it dies, so "it is in the table" cannot excuse a router that used to
+answer ping and stopped. There is a test for it in `src/monitor.rs`.
+
+### The chart
+Router in the middle, the internet at the top. The ring a device sits on is its
+ping delay from this laptop (median of the last five), not its place in the
+house. Each device keeps its number, and with it its direction.
+
 ### Rust and C++, as they come up
 
 | Rust | closest C++ | difference that matters |

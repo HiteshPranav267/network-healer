@@ -36,7 +36,9 @@ Shared rules are in `../CLAUDE.md`. The old Raspberry Pi version is the git tag
 This project is not split into model/, rtl/, tb/: it has no hardware.
 
 ## Status
-- [ ] Stage 1
+- [x] Stage 1 (30 Dec 2026). Run for real on Windows 11. Linux build and unit
+      tests run in WSL (wired only). macOS compiles, never run. Waiting for
+      Hitesh's check-question answers and go-ahead.
 - [ ] Stage 2
 - [ ] Stage 3
 - [ ] Stage 4
