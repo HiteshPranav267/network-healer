@@ -14,6 +14,7 @@ You need [Rust](https://rustup.rs). There are no ready-made downloads yet.
     cargo run --release                  # your own network
     cargo run --release -- --demo        # a made-up household
     cargo run --release -- --demo-outage # the same, with the internet down
+    cargo run --release -- --demo-dns    # the same, with a dead DNS server
     cargo run --release -- --help
 
 It opens your browser. Press Ctrl+C in the terminal to stop it.
@@ -34,8 +35,23 @@ page, or run `cargo run --release -- --get-makers`, to download it once (about
 - Shows your laptop's Wi-Fi band, channel, signal and rates, and the access
   points your system can hear.
 
-It does not fix anything yet. Diagnosis, and a DNS change you approve and can
-undo, are the next stage.
+- Says what is wrong, with the numbers, the limit and how sure it is, and lists
+  what it could not check.
+- On Windows, if your DNS server fails or is slow, offers to change this
+  laptop's DNS servers (Cloudflare, Quad9 or Google), and to undo it.
+
+![The diagnosis in the demo: a dead DNS server, and the offer to use another](docs/diagnosis.png)
+
+## Changing DNS
+
+Nothing is changed unless you choose servers, read what will change, press the
+button and accept Windows' administrator prompt. The old settings are saved to
+a file first (`%LOCALAPPDATA%\network-healer\dns-undo.json`). If names cannot
+be looked up afterwards, they are put back (Windows asks again). The Undo
+button still works after a restart.
+
+**This has not yet been run on a real computer.** The steps are tested against
+a made-up one. Try `--demo-dns` to see them.
 
 ## What is sent where
 
@@ -43,7 +59,8 @@ Pings and name questions go to devices on your own network. Pings and DNS
 questions (for `example.com`) go to 1.1.1.1, and DNS questions also to 8.8.8.8
 and 9.9.9.9. If 1.1.1.1 ignores a ping, one TCP connection to it on port 443 is
 tried. The maker list is fetched only when you ask. There is no telemetry and
-the page loads nothing from the internet.
+the page loads nothing from the internet. After a DNS change, `example.com`,
+`iana.org` and `wikipedia.org` are looked up to check it.
 
 Only private address ranges are searched, at most 1022 addresses (a /22), with
 about 100 probes a second at the most. Run it on networks that are yours.
@@ -55,9 +72,13 @@ about 100 probes a second at the most. Run it on networks that are yours.
   after [RFC 4689, 3.2.5](https://www.rfc-editor.org/rfc/rfc4689#section-3.2.5),
   applied to round trips.
 - **Loss** is the share of pings with no reply.
-- "Slow" means a median above 20 ms to the router or 150 ms to the internet,
-  loss of 5 % or more, or jitter above 30 ms. These limits are my own choice,
-  not a standard.
+- **Internet limits** are TRAI's benchmarks for wireline broadband (QoS
+  Regulations 2024, regulation 9(1)): latency 50 ms, packet loss 1 %, jitter
+  40 ms. TRAI's latency is one way and ping is a round trip, so over 100 ms is
+  "slow", 50 ms or less is within, and between the two the page says it cannot
+  tell. TRAI also measures over far more packets, so read this as a yardstick.
+- **Router limits** (20 ms, 5 % loss, 30 ms jitter) are my own heuristic, as
+  are the Wi-Fi and slow-DNS ones.
 - Anything not measured says so. It is never shown as 0.
 
 ## What is tested
@@ -66,7 +87,8 @@ Nothing here is formally proved.
 
 | What | Windows 11 | Linux | macOS |
 |---|---|---|---|
-| Unit tests (`cargo test`, 33) | pass | pass (WSL, Ubuntu) | not run |
+| Unit tests (`cargo test`, 60 on Windows, 58 elsewhere) | pass | pass (musl build, run in WSL) | not run |
+| DNS change, for real | never run | never run, switched off | never run, switched off |
 | Real network: discovery, health, DNS | run on a home Wi-Fi | run in WSL's virtual network only | never run |
 | Wi-Fi details | run, English Windows | parser tests only | parser tests only |
 | Page | headless Edge, widths 320 to 1280 px, keyboard | not tried | not tried |
@@ -78,7 +100,9 @@ every version of every system prints it that way.
 
 ## Known limits
 
-- IPv4 only.
+- IPv4 only. IPv6 DNS servers handed out by a network are left alone, and
+  Windows may keep using them after a change.
+- IP address conflicts are not detected.
 - On Windows, the Wi-Fi panel understands English output only. Windows may also
   require location access for it; the page then says so.
 - The list of nearby access points is whatever the system last scanned.
@@ -89,7 +113,8 @@ every version of every system prints it that way.
 - A VPN that takes over the default route with a private address would be
   scanned instead of your home. Use `--address` to choose.
 - Maker lookup uses the 24-bit (MA-L) list only.
-- Anyone else logged in to the same computer can open the page.
+- Anyone else logged in to the same computer can open the page. Changing
+  settings also needs the key in the address the program opened.
 
 ## What I learned
 

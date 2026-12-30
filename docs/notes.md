@@ -79,3 +79,138 @@ house. Each device keeps its number, and with it its direction.
 2. A host shows 10, 30, lost, 30 ms. What are the loss and the jitter?
 3. Why does the server check the `Host` header although it only listens on
    127.0.0.1?
+
+## Stage 2
+
+### The rule engine (worked example)
+
+`diagnose()` in `src/diagnose.rs` takes numbers in and gives sentences out. It
+does not ping, read the clock or touch a file, so a test can hand it any house
+it likes.
+
+Say the last 60 pings to 1.1.1.1 gave: 6 lost, median 120 ms, jitter 12 ms,
+and the router is fine.
+
+| check | measured | limit | goes to |
+|---|---|---|---|
+| loss | 6 of 60 = 10 % | 1 % | findings, medium confidence (4 or more lost) |
+| delay | 120 ms round trip | over 100 ms | findings, medium |
+| jitter | 12 ms | 40 ms | "checked and within limits" |
+
+Change one thing, the router now loses packets too, and both internet findings
+drop to **low**: the trouble may start at your own Wi-Fi.
+
+Every check ends in one of three lists: findings, within limits, or not
+checked. A missing number can only reach the third.
+
+### TRAI's limits, and why delay needs care
+
+Source: The Standards of Quality of Service of Access (Wirelines and Wireless)
+and Broadband (Wireline and Wireless) Service Regulations, 2024 (06 of 2024),
+dated 2 August 2024, **regulation 9(1)**, table serials (ii), (iii) and (vi):
+[gazette PDF](https://www.trai.gov.in/sites/default/files/2024-10/Regulation_02082024.pdf),
+page 105.
+
+| parameter | benchmark |
+|---|---|
+| latency | at most 50 ms |
+| packet drop rate | at most 1 % |
+| jitter | at most 40 ms |
+
+The [2026 amendment](https://www.trai.gov.in/sites/default/files/2026-12/Regulation_01122026.pdf)
+changes other rows of that table, not these three.
+
+The numbers match what you gave. What differs is how they are measured
+(Schedule-I, 6.2):
+
+| | TRAI | this program |
+|---|---|---|
+| latency | median **one-way** delay, UDP test packets | ping **round trip** |
+| loss | 90th percentile over test calls, at least 1000 packets | 60 pings |
+| jitter | mean deviation of one-way delay | RFC 4689 steps of the round trip |
+| when and where | busiest hour, across a service area | two minutes, one home, through Wi-Fi |
+
+So a finding is a yardstick, never proof that a provider broke the rule, and
+internet findings are never "high" confidence.
+
+One-way delay cannot be got from a round trip, but it can be bounded:
+
+    round trip = there + back
+    round trip <= 50 ms   ->  there <= 50 and back <= 50     within
+    round trip > 100 ms   ->  at least one of them > 50      over
+    in between            ->  cannot tell
+
+The router limits (20 ms, 5 %, 30 ms) are my heuristic. TRAI says nothing about
+the hop inside your home, and the page says "heuristic".
+
+One weak spot: with 60 pings the smallest loss you can see is 1.7 %, already
+over 1 %. So a finding needs at least 2 lost pings (3.3 %) and is "low" until 4.
+
+### Apply, check, roll back (worked example)
+
+The laptop is on automatic DNS from a router whose DNS server has died.
+
+| step | what happens | the undo record |
+|---|---|---|
+| 1. plan | read the adapter: manual servers = none | none |
+| 2. you agree | read again; stop if it differs from what you saw | none |
+| 3. save | write `before = none, after = 1.1.1.1, 1.0.0.1` and flush | on disk |
+| 4. change | Windows' own admin prompt, then `Set-DnsClientServerAddress` | on disk |
+| 5. check | read back; ask 1.1.1.1 directly; look up 3 names, 2 must work | on disk |
+| 6a. passes | done, Undo button shown | kept |
+| 6b. fails | second prompt, `-ResetServerAddresses`, read back | removed once it matches |
+
+Why this order:
+- Saved **before** changing, so a crash at step 4 or 5 still leaves a way back.
+- A second change is refused while a record exists, or it would overwrite your
+  original settings with the first new ones.
+- The record is deleted only after the system shows the old settings again. If
+  you refuse the second prompt, it stays, and so does the button.
+- The record is a file anything running as you can edit, and its contents end
+  up in a command run as administrator. So the interface ID must look exactly
+  like a GUID and every server must parse as an address, or nothing runs.
+
+"Automatic" and "typed in by hand" look the same in `ipconfig`. The registry's
+`NameServer` value holds only hand-set servers, so that is what is read.
+
+### Rust and C++, as they come up
+
+| Rust | closest C++ | difference that matters |
+|---|---|---|
+| `trait Runner` | abstract class with pure virtual functions | implemented outside the type (`impl Runner for Fake`), no inheritance of data |
+| `&dyn Runner` | `Runner&` with a vtable | the `dyn` makes the run-time dispatch visible |
+| `Box<dyn Runner>` | `std::unique_ptr<Runner>` | same ownership idea |
+| `trait Runner: Send + Sync` | a comment saying "thread safe" | the compiler enforces it |
+| `enum Outcome { Stuck(String), .. }` | `std::variant` | `match` must handle every case |
+| `impl FnOnce() + Send + 'static` | a moved-from `std::function` | may be called once; may not borrow locals that could die |
+| `AtomicBool::swap` | `std::atomic<bool>::exchange` | same; used as "only one change at a time" |
+| `cfg!(test)` | `#ifdef UNIT_TEST` | the real admin call returns an error in tests |
+
+### What has not been tested
+- **The fix has never been run for real.** No admin prompt has been raised and
+  no setting changed. Tested: the flow against a made-up machine; that
+  PowerShell can parse every script; the two-process quoting with a harmless
+  script and no elevation; reading the real adapter on one Windows 11 laptop.
+- Not tested: what Windows does when you click No (assumed: a non-zero exit),
+  whether `Set-DnsClientServerAddress` behaves as described, restoring hand-set
+  IPv6 servers, a laptop whose network hands out IPv6 DNS (Windows may keep
+  using it, and the name check could pass because of it).
+- macOS and Linux commands: written from their manuals, never run, switched off.
+- The rules: made-up numbers only. No real fault has been diagnosed.
+- A second user logged in to the same computer can read the page, but changes
+  need the key from the address the program opened.
+
+### Sources
+- TRAI regulation and amendment, linked above.
+- [Cloudflare's addresses](https://developers.cloudflare.com/1.1.1.1/ip-addresses/),
+  [Google's](https://developers.google.com/speed/public-dns/docs/using),
+  [Quad9's](https://quad9.net/service/service-addresses-and-features/).
+- [Set-DnsClientServerAddress](https://learn.microsoft.com/powershell/module/dnsclient/set-dnsclientserveraddress).
+- [RFC 3927](https://www.rfc-editor.org/rfc/rfc3927) (169.254 addresses).
+
+### Check yourself
+1. A ping to the internet takes 80 ms. Why does the page say it cannot tell
+   whether TRAI's 50 ms is met?
+2. Why is the undo record written before the change and not after it succeeds?
+3. Why can the tests run the whole apply and roll back flow without being able
+   to change your computer?
