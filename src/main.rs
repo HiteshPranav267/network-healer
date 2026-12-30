@@ -1,6 +1,7 @@
 mod demo;
 mod diagnose;
 mod dns;
+mod dnsfix;
 mod health;
 mod monitor;
 mod names;
